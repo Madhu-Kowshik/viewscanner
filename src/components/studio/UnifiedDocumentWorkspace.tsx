@@ -135,6 +135,7 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const viewportWrapperRef = useRef<HTMLDivElement>(null);
+  const renderRequestRef = useRef(0);
 
   // --- TRUE VECTOR TEXT EDIT STATE ---
   const [vectorItems, setVectorItems] = useState<PdfTextItemInfo[]>([]);
@@ -193,33 +194,79 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
   const totalPages = pages.length || currentFile?.pageCount || 1;
   const currentPageItem = pages[currentPageIndex] || null;
 
+  // Reset document-specific workspace state when the source PDF changes.
+  useEffect(() => {
+    setCurrentPageIndex(0);
+    setExportName(currentFile?.name || 'document.pdf');
+    setSearchQuery('');
+    setSearchResults([]);
+    setCurrentMatchIdx(0);
+    setVectorItems([]);
+    setSelectedVectorItem(null);
+    setVectorEdits([]);
+    setInlineEditingVectorId(null);
+    setOcrWords([]);
+    setSelectedOcrWord(null);
+    setScannedEdits([]);
+    setAnnotations([]);
+    setIsDrawingAnn(false);
+    setAnnStartPos(null);
+    setStatusMessage('Ready');
+  }, [currentFile?.id]);
+
+  useEffect(() => {
+    setCurrentPageIndex((index) => Math.min(index, Math.max(0, totalPages - 1)));
+  }, [totalPages]);
+
   // Sync mode from props if changed externally
   useEffect(() => {
     if (initialMode) setMode(initialMode);
   }, [initialMode]);
 
-  // High-DPI Canvas Rendering
+  // Render off-screen first so an older request cannot overwrite a newer page.
   const renderActivePage = useCallback(async () => {
     if (!currentFile || !canvasRef.current) return;
+    const requestId = ++renderRequestRef.current;
+    const renderCanvas = document.createElement('canvas');
+
     try {
       setStatusMessage(`Rendering Page ${currentPageIndex + 1} at ${Math.round(scale * 100)}% zoom...`);
       await renderPageToCanvas(
         currentFile.data,
         currentPageIndex + 1,
-        canvasRef.current,
+        renderCanvas,
         scale,
         0
       );
+
+      if (requestId !== renderRequestRef.current || !canvasRef.current) return;
+      const visibleCanvas = canvasRef.current;
+      visibleCanvas.width = renderCanvas.width;
+      visibleCanvas.height = renderCanvas.height;
+      visibleCanvas.style.width = renderCanvas.style.width;
+      visibleCanvas.style.height = renderCanvas.style.height;
+      const context = visibleCanvas.getContext('2d');
+      if (!context) throw new Error('Viewer canvas context unavailable.');
+      context.drawImage(renderCanvas, 0, 0);
       setStatusMessage('Ready');
     } catch (err) {
-      console.error('Canvas render error:', err);
-      setStatusMessage('Rendering failed. Please zoom out or reload.');
+      if (requestId === renderRequestRef.current) {
+        console.error('Canvas render error:', err);
+        setStatusMessage('Rendering failed. Please zoom out or reload.');
+      }
+    } finally {
+      renderCanvas.width = 0;
+      renderCanvas.height = 0;
     }
   }, [currentFile, currentPageIndex, scale]);
 
   useEffect(() => {
-    renderActivePage();
+    void renderActivePage();
   }, [renderActivePage]);
+
+  useEffect(() => () => {
+    renderRequestRef.current += 1;
+  }, []);
 
   // Extract vector text on page when entering 'edit-text' mode
   useEffect(() => {
