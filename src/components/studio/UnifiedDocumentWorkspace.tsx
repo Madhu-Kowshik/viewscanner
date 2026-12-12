@@ -46,6 +46,7 @@ import { Button } from '../ui/Button';
 import { cn, formatBytes, downloadBlob } from '../../lib/utils';
 import {
   renderPageToCanvas,
+  organizePdf,
   extractPageTextItems,
   replaceVectorTextInPdf,
   PdfTextItemInfo,
@@ -135,6 +136,9 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const viewportWrapperRef = useRef<HTMLDivElement>(null);
+  const renderRequestRef = useRef(0);
+  const searchRequestRef = useRef(0);
+  const ocrRequestRef = useRef(0);
 
   // --- TRUE VECTOR TEXT EDIT STATE ---
   const [vectorItems, setVectorItems] = useState<PdfTextItemInfo[]>([]);
@@ -192,34 +196,93 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
 
   const totalPages = pages.length || currentFile?.pageCount || 1;
   const currentPageItem = pages[currentPageIndex] || null;
+  const currentSourcePageNumber = (currentPageItem?.originalIndex ?? currentPageIndex) + 1;
+
+  // Reset document-specific workspace state when the source PDF changes.
+  useEffect(() => {
+    searchRequestRef.current += 1;
+    ocrRequestRef.current += 1;
+    setCurrentPageIndex(0);
+    setExportName(currentFile?.name || 'document.pdf');
+    setSearchQuery('');
+    setSearchResults([]);
+    setCurrentMatchIdx(0);
+    setVectorItems([]);
+    setSelectedVectorItem(null);
+    setVectorEdits([]);
+    setInlineEditingVectorId(null);
+    setOcrWords([]);
+    setSelectedOcrWord(null);
+    setScannedEdits([]);
+    setAnnotations([]);
+    setIsDrawingAnn(false);
+    setAnnStartPos(null);
+    setStatusMessage('Ready');
+  }, [currentFile?.id, currentFile?.lastModified]);
+
+  useEffect(() => {
+    setCurrentPageIndex((index) => Math.min(index, Math.max(0, totalPages - 1)));
+  }, [totalPages]);
+
+  // Cancel page-specific OCR whenever the selected source page changes.
+  useEffect(() => {
+    ocrRequestRef.current += 1;
+    setOcrWords([]);
+    setSelectedOcrWord(null);
+    setIsOcrRunning(false);
+  }, [currentFile?.id, currentPageIndex, currentPageItem?.originalIndex]);
 
   // Sync mode from props if changed externally
   useEffect(() => {
     if (initialMode) setMode(initialMode);
   }, [initialMode]);
 
-  // High-DPI Canvas Rendering
+  // Render off-screen first so an older request cannot overwrite a newer page.
   const renderActivePage = useCallback(async () => {
     if (!currentFile || !canvasRef.current) return;
+    const requestId = ++renderRequestRef.current;
+    const renderCanvas = document.createElement('canvas');
+
     try {
+      const sourcePageIndex = currentPageItem?.originalIndex ?? currentPageIndex;
+      const pageRotation = currentPageItem?.rotation ?? 0;
       setStatusMessage(`Rendering Page ${currentPageIndex + 1} at ${Math.round(scale * 100)}% zoom...`);
       await renderPageToCanvas(
         currentFile.data,
-        currentPageIndex + 1,
-        canvasRef.current,
+        sourcePageIndex + 1,
+        renderCanvas,
         scale,
-        0
+        pageRotation
       );
+
+      if (requestId !== renderRequestRef.current || !canvasRef.current) return;
+      const visibleCanvas = canvasRef.current;
+      visibleCanvas.width = renderCanvas.width;
+      visibleCanvas.height = renderCanvas.height;
+      visibleCanvas.style.width = renderCanvas.style.width;
+      visibleCanvas.style.height = renderCanvas.style.height;
+      const context = visibleCanvas.getContext('2d');
+      if (!context) throw new Error('Viewer canvas context unavailable.');
+      context.drawImage(renderCanvas, 0, 0);
       setStatusMessage('Ready');
     } catch (err) {
-      console.error('Canvas render error:', err);
-      setStatusMessage('Rendering failed. Please zoom out or reload.');
+      if (requestId === renderRequestRef.current) {
+        console.error('Canvas render error:', err);
+        setStatusMessage('Rendering failed. Please zoom out or reload.');
+      }
+    } finally {
+      renderCanvas.width = 0;
+      renderCanvas.height = 0;
     }
-  }, [currentFile, currentPageIndex, scale]);
+  }, [currentFile, currentPageIndex, currentPageItem?.originalIndex, currentPageItem?.rotation, scale]);
 
   useEffect(() => {
-    renderActivePage();
+    void renderActivePage();
   }, [renderActivePage]);
+
+  useEffect(() => () => {
+    renderRequestRef.current += 1;
+  }, []);
 
   // Extract vector text on page when entering 'edit-text' mode
   useEffect(() => {
@@ -228,7 +291,8 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
     setIsLoadingVectorText(true);
     setSelectedVectorItem(null);
 
-    extractPageTextItems(currentFile.data, currentPageIndex + 1)
+    const sourcePageIndex = currentPageItem?.originalIndex ?? currentPageIndex;
+    extractPageTextItems(currentFile.data, sourcePageIndex + 1)
       .then((items) => {
         if (isMounted) {
           setVectorItems(items);
@@ -246,45 +310,50 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
     return () => {
       isMounted = false;
     };
-  }, [currentFile, currentPageIndex, mode]);
+  }, [currentFile, currentPageIndex, currentPageItem?.originalIndex, mode]);
 
   // Phase 3: Auto-route to scanned reconstruction if current page is scanned or hybrid
   useEffect(() => {
     if (mode === 'edit-text') {
-      const cls = getPageClassification(currentPageIndex);
+      const sourcePageIndex = currentPageItem?.originalIndex ?? currentPageIndex;
+      const cls = getPageClassification(sourcePageIndex);
       if (cls?.type === 'scanned' || cls?.type === 'hybrid') {
         setMode('scanned-ocr');
       }
     }
-  }, [currentPageIndex, mode, getPageClassification]);
+  }, [currentPageIndex, currentPageItem?.originalIndex, mode, getPageClassification]);
 
   // Phase 5: For hybrid pages in 'scanned-ocr' mode, immediately load text layer items as OCR words
   useEffect(() => {
     if (!currentFile || mode !== 'scanned-ocr') return;
-    const cls = getPageClassification(currentPageIndex);
+    let active = true;
+    const sourcePageIndex = currentPageItem?.originalIndex ?? currentPageIndex;
+    const cls = getPageClassification(sourcePageIndex);
     if ((cls?.type === 'hybrid' || cls?.type === 'scanned') && ocrWords.length === 0) {
-      extractPageTextItems(currentFile.data, currentPageIndex + 1)
+      extractPageTextItems(currentFile.data, sourcePageIndex + 1)
         .then((items) => {
-          if (items.length > 0) {
-            const words: OcrWordItem[] = items.map((it, idx) => ({
-              id: `hybrid_word_${currentPageIndex + 1}_${idx}`,
-              text: it.text,
-              bbox: {
-                x0: it.x,
-                y0: it.y,
-                x1: it.x + it.width,
-                y1: it.y + it.height,
-              },
-              confidence: 95,
-            }));
-            setOcrWords(words);
-          }
+          if (!active || items.length === 0) return;
+          const words: OcrWordItem[] = items.map((it, idx) => ({
+            id: `hybrid_word_${currentPageIndex + 1}_${idx}`,
+            text: it.text,
+            bbox: {
+              x0: it.x,
+              y0: it.y,
+              x1: it.x + it.width,
+              y1: it.y + it.height,
+            },
+            confidence: 95,
+          }));
+          setOcrWords(words);
         })
         .catch((err) => {
-          console.warn('Hybrid OCR text extraction warning:', err);
+          if (active) console.warn('Hybrid OCR text extraction warning:', err);
         });
     }
-  }, [currentFile, currentPageIndex, mode, getPageClassification, ocrWords.length]);
+    return () => {
+      active = false;
+    };
+  }, [currentFile, currentPageIndex, currentPageItem?.originalIndex, mode, getPageClassification, ocrWords.length]);
 
   // Global Keyboard Shortcuts (Ctrl+Z, Ctrl+Y, Ctrl+S, Ctrl+F, Escape, Arrow keys)
   useEffect(() => {
@@ -340,7 +409,7 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
           setInlineEditingVectorId(selectedVectorItem.id);
           const existing = vectorEdits.find(
             (ed) =>
-              ed.pageNumber === currentPageIndex + 1 &&
+              ed.pageNumber === currentSourcePageNumber &&
               ed.pdfX === selectedVectorItem.pdfX &&
               ed.pdfY === selectedVectorItem.pdfY
           );
@@ -369,26 +438,30 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
     vectorEdits,
     scannedEdits,
     currentPageIndex,
+    currentPageItem?.originalIndex,
   ]);
 
   // Execute in-document text search
   const handlePerformSearch = async () => {
     if (!currentFile || !searchQuery.trim()) return;
+    const requestId = ++searchRequestRef.current;
+    const documentId = currentFile.id;
     setStatusMessage(`Searching for "${searchQuery}" across ${totalPages} pages...`);
+
     try {
-      const fullText = await extractAllTextFromPdf(currentFile.data);
       const matches: { pageIndex: number; text: string }[] = [];
       const lowerQ = searchQuery.toLowerCase();
-      
-      // Page by page scan
+
       for (let p = 0; p < totalPages; p++) {
-        const pageItems = await extractPageTextItems(currentFile.data, p + 1);
+        if (requestId !== searchRequestRef.current) return;
+        const sourcePageIndex = pages[p]?.originalIndex ?? p;
+        const pageItems = await extractPageTextItems(currentFile.data, sourcePageIndex + 1);
+        if (requestId !== searchRequestRef.current) return;
         const match = pageItems.find((item) => item.text.toLowerCase().includes(lowerQ));
-        if (match) {
-          matches.push({ pageIndex: p, text: match.text });
-        }
+        if (match) matches.push({ pageIndex: p, text: match.text });
       }
 
+      if (requestId !== searchRequestRef.current || currentFile?.id !== documentId) return;
       setSearchResults(matches);
       setCurrentMatchIdx(0);
       if (matches.length > 0) {
@@ -398,7 +471,10 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
         setStatusMessage('No matches found in document');
       }
     } catch (err) {
-      console.error('Search failed:', err);
+      if (requestId === searchRequestRef.current) {
+        console.error('Search failed:', err);
+        setStatusMessage('Search failed. Please try again.');
+      }
     }
   };
 
@@ -420,7 +496,7 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
   const handleSelectVectorText = (item: PdfTextItemInfo) => {
     setSelectedVectorItem(item);
     const existing = vectorEdits.find(
-      (e) => e.pageNumber === currentPageIndex + 1 && e.pdfX === item.pdfX && e.pdfY === item.pdfY
+      (e) => e.pageNumber === currentSourcePageNumber && e.pdfX === item.pdfX && e.pdfY === item.pdfY
     );
     setVectorNewText(existing ? existing.newText : item.text);
     setVectorFontSize(existing?.fontSize || item.fontSize || 14);
@@ -431,7 +507,7 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
   const handleApplyVectorEdit = () => {
     if (!selectedVectorItem) return;
     const edit: TextReplacementEdit = {
-      pageNumber: currentPageIndex + 1,
+      pageNumber: currentSourcePageNumber,
       originalText: selectedVectorItem.text,
       pdfX: selectedVectorItem.pdfX,
       pdfY: selectedVectorItem.pdfY,
@@ -448,7 +524,7 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
       ...prev.filter(
         (e) =>
           !(
-            e.pageNumber === currentPageIndex + 1 &&
+            e.pageNumber === currentSourcePageNumber &&
             e.pdfX === selectedVectorItem.pdfX &&
             e.pdfY === selectedVectorItem.pdfY
           )
@@ -461,7 +537,7 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
   const handleDeleteVectorItem = () => {
     if (!selectedVectorItem) return;
     const delEdit: TextReplacementEdit = {
-      pageNumber: currentPageIndex + 1,
+      pageNumber: currentSourcePageNumber,
       originalText: selectedVectorItem.text,
       pdfX: selectedVectorItem.pdfX,
       pdfY: selectedVectorItem.pdfY,
@@ -474,7 +550,7 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
       ...prev.filter(
         (e) =>
           !(
-            e.pageNumber === currentPageIndex + 1 &&
+            e.pageNumber === currentSourcePageNumber &&
             e.pdfX === selectedVectorItem.pdfX &&
             e.pdfY === selectedVectorItem.pdfY
           )
@@ -488,7 +564,7 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
     setInlineEditingVectorId(null);
     const isDeleted = !newText.trim();
     const edit: TextReplacementEdit = {
-      pageNumber: currentPageIndex + 1,
+      pageNumber: currentSourcePageNumber,
       originalText: item.text,
       pdfX: item.pdfX,
       pdfY: item.pdfY,
@@ -503,7 +579,7 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
       ...prev.filter(
         (e) =>
           !(
-            e.pageNumber === currentPageIndex + 1 &&
+            e.pageNumber === currentSourcePageNumber &&
             e.pdfX === item.pdfX &&
             e.pdfY === item.pdfY
           )
@@ -573,7 +649,9 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
 
   // --- SCANNED OCR HANDLERS ---
   const handleRunOcrOnCurrentPage = async () => {
-    if (!canvasRef.current) return;
+    if (!currentFile || !canvasRef.current) return;
+    const requestId = ++ocrRequestRef.current;
+    const documentId = currentFile.id;
     try {
       setIsOcrRunning(true);
       setStatusMessage(`Running Tesseract Neural OCR (${ocrLang}) on page ${currentPageIndex + 1}...`);
@@ -581,6 +659,7 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
       const cvsH = canvasRef.current.height || 1;
       const dataUrl = canvasRef.current.toDataURL('image/png');
       const result = await runDetailedOcrOnImageDataUrl(dataUrl, ocrLang);
+      if (requestId !== ocrRequestRef.current || currentFile?.id !== documentId) return;
       const allWords: OcrWordItem[] = [];
       result.lines.forEach((l) => {
         l.words.forEach((w) => {
@@ -600,26 +679,28 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
       setOcrWords(allWords);
       setStatusMessage(`OCR detected ${allWords.length} words with ${Math.round(result.confidence)}% confidence.`);
     } catch (err) {
-      console.error('OCR failed:', err);
-      setStatusMessage('OCR scan encountered an issue.');
+      if (requestId === ocrRequestRef.current) {
+        console.error('OCR failed:', err);
+        setStatusMessage('OCR scan encountered an issue.');
+      }
     } finally {
-      setIsOcrRunning(false);
+      if (requestId === ocrRequestRef.current) setIsOcrRunning(false);
     }
   };
 
   const handleSelectOcrWord = (word: OcrWordItem) => {
     setSelectedOcrWord(word);
-    const existing = scannedEdits.find((e) => e.pageNumber === currentPageIndex + 1 && e.id === word.id);
+    const existing = scannedEdits.find((e) => e.pageNumber === currentSourcePageNumber && e.id === word.id);
     setOcrReplacementText(existing ? existing.newText : word.text);
   };
 
   const commitInlineOcr = (w: OcrWordItem, newText: string) => {
     setInlineEditingOcrId(null);
     setScannedEdits((prev) => [
-      ...prev.filter((e) => !(e.pageNumber === currentPageIndex + 1 && e.id === w.id)),
+      ...prev.filter((e) => !(e.pageNumber === currentSourcePageNumber && e.id === w.id)),
       {
         id: w.id,
-        pageNumber: currentPageIndex + 1,
+        pageNumber: currentSourcePageNumber,
         originalText: w.text,
         newText: newText,
         bbox: w.bbox,
@@ -630,10 +711,10 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
   const handleDeleteOcrWord = () => {
     if (!selectedOcrWord) return;
     setScannedEdits((prev) => [
-      ...prev.filter((e) => !(e.pageNumber === currentPageIndex + 1 && e.id === selectedOcrWord.id)),
+      ...prev.filter((e) => !(e.pageNumber === currentSourcePageNumber && e.id === selectedOcrWord.id)),
       {
         id: selectedOcrWord.id,
-        pageNumber: currentPageIndex + 1,
+        pageNumber: currentSourcePageNumber,
         originalText: selectedOcrWord.text,
         newText: '',
         bbox: selectedOcrWord.bbox,
@@ -647,10 +728,10 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
     if (!selectedOcrWord) return;
     const isDeleted = !ocrReplacementText.trim();
     setScannedEdits((prev) => [
-      ...prev.filter((e) => !(e.pageNumber === currentPageIndex + 1 && e.id === selectedOcrWord.id)),
+      ...prev.filter((e) => !(e.pageNumber === currentSourcePageNumber && e.id === selectedOcrWord.id)),
       {
         id: selectedOcrWord.id,
-        pageNumber: currentPageIndex + 1,
+        pageNumber: currentSourcePageNumber,
         originalText: selectedOcrWord.text,
         newText: ocrReplacementText,
         bbox: selectedOcrWord.bbox,
@@ -701,7 +782,7 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
     if (annTool === 'text') {
       const item: AnnotationItem = {
         id: Math.random().toString(36).substring(2, 8),
-        pageNumber: currentPageIndex + 1,
+        pageNumber: currentSourcePageNumber,
         type: 'text',
         x,
         y,
@@ -733,7 +814,7 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
 
     const item: AnnotationItem = {
       id: Math.random().toString(36).substring(2, 8),
-      pageNumber: currentPageIndex + 1,
+      pageNumber: currentSourcePageNumber,
       type: annTool,
       x,
       y,
@@ -752,13 +833,15 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
   const handleBurnAnnotations = async () => {
     if (!currentFile || annotations.length === 0) return;
     try {
-      setStatusMessage('Permanently embedding annotations & redactions into document...');
+      setStatusMessage('Applying annotations...');
       const updated = await applyAnnotationsToPdf(currentFile.data, annotations);
       await updateActiveDocument(updated, 'Apply Annotations');
       setAnnotations([]);
       setStatusMessage('Annotations applied successfully');
     } catch (err) {
+      const message = err instanceof Error ? err.message : 'Could not apply annotations.';
       console.error('Annotation burn error:', err);
+      setStatusMessage(message);
     }
   };
 
@@ -838,6 +921,12 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
       setStatusMessage('Preparing high-quality export bundle...');
 
       let activePdfData: ArrayBuffer | Uint8Array = currentFile.data;
+      // Capture the organizer state before applying edits, because updating the
+      // active document rebuilds page metadata in source order.
+      const pageConfigs = pages.map((page) => ({
+        originalIndex: page.originalIndex,
+        rotation: page.rotation,
+      }));
 
       // Automatically burn any pending scanned text edits first
       if (scannedEdits.length > 0) {
@@ -889,8 +978,15 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
         setVectorEdits([]);
       }
 
+      // Apply reorder/delete/rotation operations to PDF and text exports.
+      // Image ZIP export below renders the original pages using the same mapping.
+      if (exportFormat !== 'images-zip') {
+        activePdfData = await organizePdf(activePdfData, pageConfigs);
+      }
+
       if (exportFormat === 'pdf') {
-        const blob = new Blob([activePdfData as any], { type: 'application/pdf' });
+        const blobData = activePdfData instanceof Uint8Array ? activePdfData.slice().buffer : activePdfData;
+        const blob = new Blob([blobData], { type: 'application/pdf' });
         const fileName = exportName.endsWith('.pdf') ? exportName : `${exportName}.pdf`;
         await downloadBlob(blob, fileName);
       } else if (exportFormat === 'text') {
@@ -899,13 +995,33 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
         const fileName = `${exportName.replace(/\.[^.]+$/, '')}.txt`;
         await downloadBlob(blob, fileName);
       } else if (exportFormat === 'images-zip') {
-        const images = await convertPdfToImages(activePdfData, 'image/jpeg');
         const JSZip = (await import('jszip')).default;
         const zip = new JSZip();
-        images.forEach((img, idx) => {
-          const base64 = img.dataUrl.split(',')[1];
-          zip.file(`page-${idx + 1}.jpg`, base64, { base64: true });
-        });
+
+        for (let idx = 0; idx < pageConfigs.length; idx++) {
+          const page = pageConfigs[idx];
+          const canvas = document.createElement('canvas');
+          try {
+            await renderPageToCanvas(
+              activePdfData instanceof Uint8Array ? activePdfData.slice().buffer : activePdfData,
+              page.originalIndex + 1,
+              canvas,
+              1.5,
+              page.rotation
+            );
+            const blob = await new Promise<Blob>((resolve, reject) => {
+              canvas.toBlob((result) => {
+                if (result) resolve(result);
+                else reject(new Error(`Could not encode page ${idx + 1}.`));
+              }, 'image/jpeg', 0.92);
+            });
+            zip.file(`page-${idx + 1}.jpg`, blob);
+          } finally {
+            canvas.width = 0;
+            canvas.height = 0;
+          }
+        }
+
         const zipBlob = await zip.generateAsync({ type: 'blob' });
         const fileName = `${exportName.replace(/\.[^.]+$/, '')}-images.zip`;
         await downloadBlob(zipBlob, fileName);
@@ -1264,7 +1380,7 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
               vectorItems.map((item) => {
                 const isSelected = selectedVectorItem?.id === item.id;
                 const hasPendingEdit = vectorEdits.find(
-                  (e) => e.pageNumber === currentPageIndex + 1 && e.pdfX === item.pdfX && e.pdfY === item.pdfY
+                  (e) => e.pageNumber === currentSourcePageNumber && e.pdfX === item.pdfX && e.pdfY === item.pdfY
                 );
 
                 if (inlineEditingVectorId === item.id) {
@@ -1310,7 +1426,7 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
                       handleSelectVectorText(item);
                       setInlineEditingVectorId(item.id);
                       const existing = vectorEdits.find(
-                        (ed) => ed.pageNumber === currentPageIndex + 1 && ed.pdfX === item.pdfX && ed.pdfY === item.pdfY
+                        (ed) => ed.pageNumber === currentSourcePageNumber && ed.pdfX === item.pdfX && ed.pdfY === item.pdfY
                       );
                       setInlineVectorValue(existing ? existing.newText : item.text);
                     }}
@@ -1414,7 +1530,7 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
             {/* OVERLAY: ANNOTATIONS & REDACTIONS (MODE: annotate) */}
             {mode === 'annotate' &&
               annotations
-                .filter((a) => a.pageNumber === currentPageIndex + 1)
+                .filter((a) => a.pageNumber === currentSourcePageNumber)
                 .map((ann) => (
                   <div
                     key={ann.id}
@@ -1638,7 +1754,7 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
                 <div className="border-b border-slate-100 dark:border-slate-800 pb-2">
                   <h3 className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
                     <PenTool className="w-4 h-4 text-brand-600" />
-                    <span>Markup, Redact & Draw</span>
+                    <span>Markup, Blackout & Draw</span>
                   </h3>
                 </div>
 
@@ -1648,7 +1764,7 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
                     { id: 'highlight', label: 'Highlighter', icon: Highlighter },
                     { id: 'shape-rect', label: 'Rectangle', icon: Square },
                     { id: 'whiteout', label: 'Whiteout', icon: Eraser },
-                    { id: 'redaction', label: 'Permanent Blackout', icon: ShieldAlert },
+                    { id: 'redaction', label: 'Blackout (visual only)', icon: ShieldAlert },
                   ].map((t) => {
                     const Icon = t.icon;
                     const isActive = annTool === t.id;

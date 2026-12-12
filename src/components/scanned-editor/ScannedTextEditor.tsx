@@ -23,7 +23,7 @@ import { FileDropzone } from '../common/FileDropzone';
 import { Button } from '../ui/Button';
 import { downloadBlob } from '../../lib/utils';
 import {
-  renderPageAtScale,
+  renderPageToCanvas,
   runDetailedOcrOnImageDataUrl,
   reconstructScannedDocumentWithEdits,
   ScannedTextEditItem,
@@ -44,6 +44,23 @@ interface EditedTextBlock {
   isCustomNew?: boolean;
 }
 
+function mapRenderedBboxToSource(
+  bbox: { x0: number; y0: number; x1: number; y1: number },
+  rotation: number
+) {
+  const angle = ((rotation % 360) + 360) % 360;
+  if (angle === 90) {
+    return { x0: bbox.y0, y0: 1 - bbox.x1, x1: bbox.y1, y1: 1 - bbox.x0 };
+  }
+  if (angle === 180) {
+    return { x0: 1 - bbox.x1, y0: 1 - bbox.y1, x1: 1 - bbox.x0, y1: 1 - bbox.y0 };
+  }
+  if (angle === 270) {
+    return { x0: 1 - bbox.y1, y0: bbox.x0, x1: 1 - bbox.y0, y1: bbox.x1 };
+  }
+  return bbox;
+}
+
 export const ScannedTextEditor: React.FC = () => {
   const { currentFile, pages, loadFile, updateActiveDocument, processing } = usePdf();
 
@@ -55,6 +72,7 @@ export const ScannedTextEditor: React.FC = () => {
   // Page rendering & OCR state
   const [pageDataUrl, setPageDataUrl] = useState<string | null>(null);
   const [imageDims, setImageDims] = useState<{ width: number; height: number }>({ width: 0, height: 0 });
+  const [imageDimsByPage, setImageDimsByPage] = useState<Record<number, { width: number; height: number }>>({});
 
   // Document-level multi-page edits persistence
   const [documentEditsByPage, setDocumentEditsByPage] = useState<Record<number, EditedTextBlock[]>>({});
@@ -67,6 +85,7 @@ export const ScannedTextEditor: React.FC = () => {
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const ocrRequestRef = useRef(0);
 
   // Helper to update both current page textBlocks and document-level multi-page store
   const setPageTextBlocks = (newBlocks: EditedTextBlock[] | ((prev: EditedTextBlock[]) => EditedTextBlock[])) => {
@@ -91,18 +110,31 @@ export const ScannedTextEditor: React.FC = () => {
         setAnalysisStatus('Rendering high-res page image at 2.0x DPI scale...');
         setSelectedBlockId(null);
 
-        // Load existing edits for this page if previously edited
+        // Load existing edits for this displayed page if previously edited.
         setTextBlocks(documentEditsByPage[activePageIndex] || []);
 
-        // Architectural Fix: Render at 2.0x scale (DPI equivalent), not targetWidth 1.5!
-        const res = await renderPageAtScale(currentFile.data, activePageIndex + 1, 2.0, {
-          format: 'image/png',
-        });
-        if (isCancelled) return;
+        const pageItem = pages[activePageIndex];
+        const sourcePageNumber = (pageItem?.originalIndex ?? activePageIndex) + 1;
+        const canvas = document.createElement('canvas');
+        try {
+          await renderPageToCanvas(
+            currentFile.data,
+            sourcePageNumber,
+            canvas,
+            2.0,
+            pageItem?.rotation ?? 0
+          );
+          if (isCancelled) return;
 
-        setPageDataUrl(res.dataUrl);
-        setImageDims({ width: res.width, height: res.height });
-        setAnalysisStatus('');
+          const renderedDims = { width: canvas.width, height: canvas.height };
+          setPageDataUrl(canvas.toDataURL('image/png'));
+          setImageDims(renderedDims);
+          setImageDimsByPage((prev) => ({ ...prev, [activePageIndex]: renderedDims }));
+          setAnalysisStatus('');
+        } finally {
+          canvas.width = 0;
+          canvas.height = 0;
+        }
       } catch (err: any) {
         console.error('Error rendering page:', err);
       } finally {
@@ -115,17 +147,43 @@ export const ScannedTextEditor: React.FC = () => {
     return () => {
       isCancelled = true;
     };
-  }, [currentFile, activePageIndex]);
+  }, [currentFile, activePageIndex, pages[activePageIndex]?.originalIndex, pages[activePageIndex]?.rotation]);
+
+  // Clear page-specific OCR edits when a different source document is loaded.
+  useEffect(() => {
+    ocrRequestRef.current += 1;
+    setActivePageIndex(0);
+    setDocumentEditsByPage({});
+    setTextBlocks([]);
+    setSelectedBlockId(null);
+    setPageDataUrl(null);
+    setImageDims({ width: 0, height: 0 });
+    setImageDimsByPage({});
+    setIsAnalyzing(false);
+    setAnalysisStatus('');
+  }, [currentFile?.id, currentFile?.lastModified]);
+
+  // Keep the selected page within the current document after page operations.
+  useEffect(() => {
+    setActivePageIndex((index) => Math.min(index, Math.max(0, pages.length - 1)));
+  }, [pages.length]);
+
+  // Invalidate OCR work when the user changes document or page.
+  useEffect(() => {
+    ocrRequestRef.current += 1;
+  }, [currentFile?.id, activePageIndex]);
 
   // Run neural OCR on current page image
   const handleDetectText = async () => {
     if (!pageDataUrl) return;
+    const requestId = ++ocrRequestRef.current;
 
     try {
       setIsAnalyzing(true);
       setAnalysisStatus('Running neural OCR & detecting text coordinates...');
 
       const ocrResult = await runDetailedOcrOnImageDataUrl(pageDataUrl, ocrLanguage);
+      if (requestId !== ocrRequestRef.current) return;
 
       const blocks: EditedTextBlock[] = ocrResult.lines.map((line, idx) => {
         // Estimate font size from bounding box height
@@ -149,10 +207,12 @@ export const ScannedTextEditor: React.FC = () => {
       setPageTextBlocks(blocks);
       setAnalysisStatus('');
     } catch (err: any) {
-      console.error('OCR Detection error:', err);
-      setAnalysisStatus(`OCR failed: ${err.message || 'Error detecting text'}`);
+      if (requestId === ocrRequestRef.current) {
+        console.error('OCR Detection error:', err);
+        setAnalysisStatus(`OCR failed: ${err.message || 'Error detecting text'}`);
+      }
     } finally {
-      setIsAnalyzing(false);
+      if (requestId === ocrRequestRef.current) setIsAnalyzing(false);
     }
   };
 
@@ -323,25 +383,30 @@ export const ScannedTextEditor: React.FC = () => {
     };
 
     Object.entries(mergedStore).forEach(([pageIdxStr, blocks]) => {
-      const pageNum = parseInt(pageIdxStr, 10) + 1;
+      const displayPageIndex = parseInt(pageIdxStr, 10);
+      const pageItem = pages[displayPageIndex];
+      const pageNum = (pageItem?.originalIndex ?? displayPageIndex) + 1;
+      const dims = imageDimsByPage[displayPageIndex] || imageDims;
       blocks.forEach((b) => {
         if (b.isModified || b.isDeleted || b.isCustomNew) {
-          const normX0 = imageDims.width > 0 ? b.bbox.x0 / imageDims.width : b.bbox.x0;
-          const normY0 = imageDims.height > 0 ? b.bbox.y0 / imageDims.height : b.bbox.y0;
-          const normX1 = imageDims.width > 0 ? b.bbox.x1 / imageDims.width : b.bbox.x1;
-          const normY1 = imageDims.height > 0 ? b.bbox.y1 / imageDims.height : b.bbox.y1;
+          const normX0 = dims.width > 0 ? b.bbox.x0 / dims.width : b.bbox.x0;
+          const normY0 = dims.height > 0 ? b.bbox.y0 / dims.height : b.bbox.y0;
+          const normX1 = dims.width > 0 ? b.bbox.x1 / dims.width : b.bbox.x1;
+          const normY1 = dims.height > 0 ? b.bbox.y1 / dims.height : b.bbox.y1;
+          const normalizedBbox = {
+            x0: Math.min(normX0, normX1),
+            y0: Math.min(normY0, normY1),
+            x1: Math.max(normX0, normX1),
+            y1: Math.max(normY0, normY1),
+          };
+          const sourceBbox = mapRenderedBboxToSource(normalizedBbox, pageItem?.rotation ?? 0);
 
           allItems.push({
             id: b.id,
             pageNumber: pageNum,
             originalText: b.originalText,
             newText: b.currentText,
-            bbox: {
-              x0: Math.min(normX0, normX1),
-              y0: Math.min(normY0, normY1),
-              x1: Math.max(normX0, normX1),
-              y1: Math.max(normY0, normY1),
-            },
+            bbox: sourceBbox,
             isDeleted: b.isDeleted,
             fontSize: b.fontSize,
             fontFamily: b.fontFamily === 'serif' ? 'serif' : b.fontFamily === 'monospace' ? 'mono' : 'sans',
@@ -395,7 +460,7 @@ export const ScannedTextEditor: React.FC = () => {
         `Edit Scanned Document (${allEdits.length} edit${allEdits.length === 1 ? '' : 's'})`
       );
 
-      const blob = new Blob([newPdfBytes as any], { type: 'application/pdf' });
+      const blob = new Blob([newPdfBytes.slice().buffer], { type: 'application/pdf' });
       await downloadBlob(blob, currentFile.name);
       setAnalysisStatus('');
     } catch (err: any) {

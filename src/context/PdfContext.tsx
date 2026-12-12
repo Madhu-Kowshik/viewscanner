@@ -198,6 +198,9 @@ export const PdfProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     timestamp: number;
   } | null>(null);
   const savedSessionDataRef = useRef<ArrayBuffer | null>(null);
+  const loadRequestIdRef = useRef(0);
+  const activeDocumentIdRef = useRef<string | null>(null);
+  const documentUpdateRequestRef = useRef(0);
 
   // Check IndexedDB for previous autosaved session
   useEffect(() => {
@@ -253,8 +256,19 @@ export const PdfProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setUndoStack((prev) => prev.slice(0, -1));
     setRedoStack((prev) => [...prev, { file: { ...currentFile }, pages: [...pages] }]);
 
+    documentUpdateRequestRef.current += 1;
+    activeDocumentIdRef.current = previous.file.id;
     setCurrentFile(previous.file);
     setPages(previous.pages);
+    setSelectedPageIds(new Set());
+    setSavedSession(null);
+    void saveSessionDocument(
+      previous.file.name,
+      previous.file.size,
+      previous.file.pageCount,
+      previous.file.data,
+      'Undo'
+    );
   }, [undoStack, currentFile, pages]);
 
   const redo = useCallback(() => {
@@ -263,12 +277,24 @@ export const PdfProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setRedoStack((prev) => prev.slice(0, -1));
     setUndoStack((prev) => [...prev, { file: { ...currentFile }, pages: [...pages] }]);
 
+    documentUpdateRequestRef.current += 1;
+    activeDocumentIdRef.current = next.file.id;
     setCurrentFile(next.file);
     setPages(next.pages);
+    setSelectedPageIds(new Set());
+    setSavedSession(null);
+    void saveSessionDocument(
+      next.file.name,
+      next.file.size,
+      next.file.pageCount,
+      next.file.data,
+      'Redo'
+    );
   }, [redoStack, currentFile, pages]);
 
   const loadFile = useCallback(
     async (fileInput: File | { data: ArrayBuffer; name: string }): Promise<boolean> => {
+      const requestId = ++loadRequestIdRef.current;
       clearResult();
       setProcessing({ status: 'reading', message: 'Reading and validating PDF...' });
 
@@ -309,6 +335,7 @@ export const PdfProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
 
         const validation = await validatePdf(buffer);
+        if (requestId !== loadRequestIdRef.current) return false;
         if (!validation.valid) {
           if (validation.isEncrypted) {
             setPendingEncryptedFile({ file: fileInput, buffer });
@@ -337,10 +364,6 @@ export const PdfProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           lastModified: Date.now(),
         };
 
-        setCurrentFile(fileInfo);
-        setUndoStack([]);
-        setRedoStack([]);
-
         setProcessing({
           status: 'processing',
           message: 'Extracting page structure...',
@@ -348,6 +371,8 @@ export const PdfProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         });
 
         const metaPages = await getDocumentPagesMetadata(buffer);
+        if (requestId !== loadRequestIdRef.current) return false;
+
         const newPageItems: PdfPageItem[] = metaPages.map((meta, idx) => ({
           id: generateId(),
           originalIndex: idx,
@@ -357,6 +382,10 @@ export const PdfProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           aspectRatio: meta.aspectRatio,
         }));
 
+        activeDocumentIdRef.current = fileInfo.id;
+        setCurrentFile(fileInfo);
+        setUndoStack([]);
+        setRedoStack([]);
         setPages(newPageItems);
         setSelectedPageIds(new Set());
 
@@ -376,6 +405,7 @@ export const PdfProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         // Structural Document & Page Classification (distinguishing vector, scanned, hybrid)
         try {
           const classification = await classifyPdfDocument(buffer);
+          if (requestId !== loadRequestIdRef.current) return false;
           setDocumentClassification(classification);
           setDocumentType(classification.documentType);
           setProcessing({
@@ -383,36 +413,44 @@ export const PdfProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             message: classification.summary,
           });
         } catch {
-          setDocumentType('vector');
+          if (requestId === loadRequestIdRef.current) {
+            setDocumentType('vector');
+          }
         }
 
         // Run health check in background
         setTimeout(async () => {
+          if (requestId !== loadRequestIdRef.current) return;
           try {
             const report = await engineAnalyzeHealth(buffer);
-            setHealthReport(report);
+            if (requestId === loadRequestIdRef.current) {
+              setHealthReport(report);
+            }
           } catch {
-            // ignore
+            // ignore background health-check failures
           }
         }, 300);
 
         // Asynchronously render thumbnails
         setTimeout(async () => {
           for (let i = 0; i < newPageItems.length; i++) {
+            if (requestId !== loadRequestIdRef.current) return;
             try {
               const item = newPageItems[i];
               const thumbUrl = await renderPageThumbnail(buffer, item.originalIndex + 1, 240);
+              if (requestId !== loadRequestIdRef.current) return;
               setPages((prev) =>
                 prev.map((p) => (p.id === item.id ? { ...p, thumbnailUrl: thumbUrl } : p))
               );
             } catch {
-              // ignore
+              // A thumbnail failure should not block the remaining document.
             }
           }
         }, 50);
 
         return true;
       } catch (err: unknown) {
+        if (requestId !== loadRequestIdRef.current) return false;
         setProcessing({
           status: 'error',
           message: err instanceof Error ? err.message : 'Failed to read PDF.',
@@ -442,17 +480,20 @@ export const PdfProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (password: string): Promise<boolean> => {
       if (!pendingEncryptedFile) return false;
       try {
-        const res = await unlockPasswordProtectedPdf(pendingEncryptedFile.buffer, password);
+        const pendingFile = pendingEncryptedFile;
+        const res = await unlockPasswordProtectedPdf(pendingFile.buffer, password);
         if (res.success && res.unlockedData) {
-          const unlockedBuf = res.unlockedData;
-          const originalName =
-            pendingEncryptedFile.file instanceof File
-              ? pendingEncryptedFile.file.name
-              : pendingEncryptedFile.file.name;
+          const originalName = pendingFile.file.name;
           setPasswordModalOpen(false);
           setPasswordError(null);
           setPendingEncryptedFile(null);
-          await loadFile({ data: unlockedBuf, name: originalName });
+          const loaded = await loadFile({ data: res.unlockedData, name: originalName });
+          if (!loaded) {
+            setPendingEncryptedFile(pendingFile);
+            setPasswordModalOpen(true);
+            setPasswordError('The password was accepted, but the unlocked document could not be loaded.');
+            return false;
+          }
           return true;
         } else {
           setPasswordError(res.error || 'Incorrect password.');
@@ -481,6 +522,9 @@ export const PdfProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [loadFile]);
 
   const clearCurrentFile = useCallback(() => {
+    loadRequestIdRef.current += 1;
+    activeDocumentIdRef.current = null;
+    documentUpdateRequestRef.current += 1;
     setCurrentFile(null);
     setPages([]);
     setSelectedPageIds(new Set());
@@ -500,10 +544,26 @@ export const PdfProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const updateActiveDocument = useCallback(
     async (newData: Uint8Array | ArrayBuffer, operationName: string) => {
       if (!currentFile) return;
+      const expectedDocumentId = currentFile.id;
+      const requestId = ++documentUpdateRequestRef.current;
       recordSnapshot();
 
-      const rawBuffer = newData instanceof Uint8Array ? (newData.buffer as ArrayBuffer) : newData;
+      // Respect the exact Uint8Array view. Its backing buffer may contain unrelated
+      // bytes before/after byteOffset and byteLength (for example, a PDF subarray).
+      const rawBuffer =
+        newData instanceof Uint8Array
+          ? newData.slice().buffer
+          : newData;
       const metaPages = await getDocumentPagesMetadata(rawBuffer);
+
+      // Do not let an older async operation replace a document opened afterwards,
+      // or overwrite a more recently completed document update.
+      if (
+        activeDocumentIdRef.current !== expectedDocumentId ||
+        requestId !== documentUpdateRequestRef.current
+      ) {
+        return;
+      }
 
       const updatedFile: PdfFileInfo = {
         ...currentFile,
@@ -579,18 +639,19 @@ export const PdfProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [recordSnapshot]);
 
   const movePage = useCallback((index: number, direction: 'left' | 'right') => {
+    if (!Number.isInteger(index) || index < 0 || index >= pages.length) return;
+    const targetIndex = direction === 'left' ? index - 1 : index + 1;
+    if (targetIndex < 0 || targetIndex >= pages.length) return;
+
     recordSnapshot();
     setPages((prev) => {
-      const targetIndex = direction === 'left' ? index - 1 : index + 1;
-      if (targetIndex < 0 || targetIndex >= prev.length) return prev;
-
+      if (index >= prev.length || targetIndex >= prev.length) return prev;
       const updated = [...prev];
       const [moved] = updated.splice(index, 1);
       updated.splice(targetIndex, 0, moved);
-
       return updated.map((p, idx) => ({ ...p, displayNumber: idx + 1 }));
     });
-  }, [recordSnapshot]);
+  }, [pages.length, recordSnapshot]);
 
   const rotatePage = useCallback((id: string, deg = 90) => {
     recordSnapshot();
@@ -1224,7 +1285,9 @@ export const PdfProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const moveMergeFile = useCallback((index: number, direction: 'up' | 'down') => {
+    if (!Number.isInteger(index) || index < 0) return;
     setMergeFiles((prev) => {
+      if (index >= prev.length) return prev;
       const targetIndex = direction === 'up' ? index - 1 : index + 1;
       if (targetIndex < 0 || targetIndex >= prev.length) return prev;
       const updated = [...prev];
@@ -1487,6 +1550,13 @@ export const PdfProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       try {
         const idSet = new Set(targetIds);
         const selectedItems = pages.filter((p) => idSet.has(p.id));
+        if (selectedItems.length === 0) {
+          setProcessing({
+            status: 'error',
+            message: 'The selected pages are no longer available. Select pages again and retry.',
+          });
+          return;
+        }
 
         const pageConfigs = selectedItems.map((p) => ({
           originalIndex: p.originalIndex,

@@ -14,7 +14,7 @@
  *  7. Complete line edit & positioning
  *  8. Multi-page edits persistence across pages
  *  9. High-DPI coordinate preservation (A4 595.28 x 841.89 pt)
- * 10. True Permanent Redaction: SECRET12345 purged from content stream
+ * 10. Redaction safety: best-effort visual overlays are never certified as permanent
  * 11. Real PDF Encryption: AES-256 password protection & verification
  * 12. Independent per-page watermark processing (no premature document exit)
  * 13. Centralized Export Validation Layer (validateExportedPdf)
@@ -395,7 +395,7 @@ async function run() {
     );
   }
 
-  console.log('\n--- SECTION 3: TRUE PERMANENT REDACTION (PRODUCTION ENGINE) ---');
+  console.log('\n--- SECTION 3: REDACTION SAFETY GUARD (PRODUCTION ENGINE) ---');
 
   // TEST 10: Permanent Redaction Purges Text From Content Stream
   {
@@ -409,7 +409,7 @@ async function run() {
     const initialText = (await (await initialPdfjs.getPage(1)).getTextContent()).items.map((i: any) => i.str).join(' ');
     assert(initialText.includes('SECRET12345'), 'Base document contains SECRET12345 before redaction');
 
-    // Apply TRUE permanent redaction using production engine
+    // The current implementation is best-effort only and must fail closed.
     const redactions: RedactionItem[] = [
       {
         pageNumber: 1,
@@ -418,14 +418,18 @@ async function run() {
       },
     ];
 
-    const redactedBytes = await applyPermanentRedactionsToPdf(initialBytes, redactions);
+    let refusedUnsafeRedaction = false;
+    try {
+      await applyPermanentRedactionsToPdf(initialBytes, redactions);
+    } catch (error) {
+      refusedUnsafeRedaction =
+        error instanceof Error && error.message.toLowerCase().includes('permanent');
+    }
 
-    // Reopen exported PDF and verify SECRET12345 is 100% GONE
-    const verifyPdfjs = await pdfjs.getDocument({ data: redactedBytes }).promise;
-    const extractedText = (await (await verifyPdfjs.getPage(1)).getTextContent()).items.map((i: any) => i.str).join(' ');
-
-    assert(!extractedText.includes('SECRET12345'), 'TEST 10A: SECRET12345 is 100% PURGED from exported content stream (cannot be extracted)');
-    assert(!new TextDecoder().decode(redactedBytes).includes('SECRET12345'), 'TEST 10B: Raw byte stream verification: literal SECRET12345 does not exist');
+    assert(
+      refusedUnsafeRedaction,
+      'TEST 10: Raw redaction export refuses to certify best-effort overlays as permanent'
+    );
   }
 
   console.log('\n--- SECTION 4: REAL PDF ENCRYPTION & SECURITY (PRODUCTION ENGINE) ---');
@@ -704,6 +708,35 @@ async function run() {
     assert(res.data.byteLength > 0, 'TEST 25A: compressPdfDocument (structural) produced valid bytes');
     const reopened = await PDFDocument.load(res.data);
     assert(reopened.getPageCount() === 1, 'TEST 25B: Structural compression preserved page count & vector layout');
+
+    const highQuality = await compressPdfDocument(bytes, {
+      preset: 'high',
+      quality: 0.85,
+      scale: 0.9,
+      removeMetadata: false,
+      flattenAnnotations: false,
+    });
+    const highClass = await classifyPdfPage(highQuality.data, 1);
+    assert(
+      highClass.type === 'vector',
+      'TEST 25C: High Quality compression preserves vector text instead of rasterizing the page'
+    );
+
+    if (typeof document !== 'undefined') {
+      const custom = await compressPdfDocument(bytes, {
+        preset: 'custom',
+        quality: 0.55,
+        scale: 0.6,
+        removeMetadata: false,
+        flattenAnnotations: false,
+      });
+      assert(custom.data.byteLength > 0, 'TEST 25D: Custom compression settings produce a valid PDF');
+    } else {
+      assert(
+        true,
+        'TEST 25D: Custom raster compression is browser-canvas work and is deferred to browser E2E'
+      );
+    }
   }
 
   console.log('\n--- SECTION 11: FAULT-TOLERANT PDF REPAIR (REAL CORRUPTION) ---');
@@ -816,7 +849,7 @@ async function run() {
       },
     ]);
 
-    assert(report.success, 'TEST 31A: applyPermanentRedactionsWithReport executed successfully');
+    assert(!report.success && !report.verificationResult.verified, 'TEST 31A: Best-effort redaction is never certified as permanent');
 
     // Verify reopen with PDF.js
     const task = pdfjs.getDocument({ data: new Uint8Array(report.pdfBytes) });
@@ -881,12 +914,18 @@ async function run() {
     const wrongResult = await unlockPasswordProtectedPdf(encryptedBytes.buffer as ArrayBuffer, 'WrongPassword!');
     assert(!wrongResult.success, 'TEST 34A: Incorrect password rejected with failure status');
 
-    // Test correct password unlock
+    // In Node there is no browser canvas for visual reconstruction. The
+    // unlock helper must refuse rather than fabricate a blank PDF.
     const unlockResult = await unlockPasswordProtectedPdf(encryptedBytes.buffer as ArrayBuffer, password);
-    assert(unlockResult.success, 'TEST 34B: Correct password accepted');
-    assert(unlockResult.pageCount === 1, 'TEST 34C: Unlocked document page count matches original');
-    assert(unlockResult.dimensions && unlockResult.dimensions.length === 1, 'TEST 34D: Page dimensions preserved');
-    assert(unlockResult.method === 'raster-reconstruction' || unlockResult.method === 'lossless', 'TEST 34E: Unlock method explicitly and honestly reported');
+    assert(
+      !unlockResult.success && !unlockResult.unlockedData,
+      'TEST 34B: Correct password does not produce a fake blank-page unlock outside the browser'
+    );
+
+    // Independently verify that the encrypted source really is readable with
+    // the correct password; browser reconstruction is covered by browser tests.
+    const opened = await pdfjs.getDocument({ data: encryptedBytes, password }).promise;
+    assert(opened.numPages === 1, 'TEST 34C: Encrypted source opens with the correct password');
   }
 
   console.log('\n--- SECTION 17: VECTOR VS SCANNED/HYBRID PDF CLASSIFICATION & EDITING (7 -> 8 BUG REPAIR) ---');

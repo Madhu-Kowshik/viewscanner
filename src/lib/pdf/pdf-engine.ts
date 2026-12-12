@@ -165,6 +165,16 @@ export async function unlockPasswordProtectedPdf(
     const pdf = await loadingTask.promise;
     const numPages = pdf.numPages;
 
+    // Decryption fallback reconstructs page pixels through Canvas. In a
+    // non-browser runtime, refuse rather than silently returning blank pages.
+    if (typeof document === 'undefined') {
+      await pdf.destroy();
+      return {
+        success: false,
+        error: 'Password unlock reconstruction requires a browser canvas. No output was generated.',
+      };
+    }
+
     // 3. High-fidelity visual reconstruction into an unlocked PDF
     const newDoc = await PDFDocument.create();
     const dimensions: { width: number; height: number }[] = [];
@@ -174,33 +184,33 @@ export async function unlockPasswordProtectedPdf(
       const origViewport = page.getViewport({ scale: 1.0 });
       dimensions.push({ width: origViewport.width, height: origViewport.height });
 
-      if (typeof document !== 'undefined') {
-        const viewport = page.getViewport({ scale: 2.0 }); // 144-150 DPI render
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.floor(viewport.width);
-        canvas.height = Math.floor(viewport.height);
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          await page.render({ canvasContext: ctx, viewport }).promise;
-          const pngUrl = canvas.toDataURL('image/png');
-          const binaryStr = atob(pngUrl.split(',')[1]);
-          const pngBytes = new Uint8Array(binaryStr.length);
-          for (let j = 0; j < binaryStr.length; j++) {
-            pngBytes[j] = binaryStr.charCodeAt(j);
-          }
-          const embeddedImg = await newDoc.embedPng(pngBytes);
-          const newPage = newDoc.addPage([origViewport.width, origViewport.height]);
-          newPage.drawImage(embeddedImg, {
-            x: 0,
-            y: 0,
-            width: origViewport.width,
-            height: origViewport.height,
-          });
-        }
-      } else {
-        // Node.js test environment fallback: add blank page matching exact dimensions
-        newDoc.addPage([origViewport.width, origViewport.height]);
+      const viewport = page.getViewport({ scale: 2.0 }); // 144-150 DPI render
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.floor(viewport.width);
+      canvas.height = Math.floor(viewport.height);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        await pdf.destroy();
+        throw new Error('Canvas context unavailable during password unlock reconstruction.');
       }
+
+      await page.render({ canvasContext: ctx, viewport }).promise;
+      const pngUrl = canvas.toDataURL('image/png');
+      const binaryStr = atob(pngUrl.split(',')[1]);
+      const pngBytes = new Uint8Array(binaryStr.length);
+      for (let j = 0; j < binaryStr.length; j++) {
+        pngBytes[j] = binaryStr.charCodeAt(j);
+      }
+      const embeddedImg = await newDoc.embedPng(pngBytes);
+      const newPage = newDoc.addPage([origViewport.width, origViewport.height]);
+      newPage.drawImage(embeddedImg, {
+        x: 0,
+        y: 0,
+        width: origViewport.width,
+        height: origViewport.height,
+      });
+      canvas.width = 0;
+      canvas.height = 0;
     }
 
     const savedBytes = await newDoc.save();
@@ -1075,7 +1085,7 @@ export async function compressPdfDocument(
   const originalSize = srcData.byteLength;
 
   // 1. Structural Lossless Vector Stream Compression
-  if (config.preset === ('structural' as any) || (config as any).mode === 'lossless-structural') {
+  if (config.preset === 'high' || config.preset === ('structural' as any) || (config as any).mode === 'lossless-structural') {
     const doc = await PDFDocument.load(srcData, { ignoreEncryption: true });
     if (config.removeMetadata) {
       doc.setTitle('');
@@ -1086,11 +1096,17 @@ export async function compressPdfDocument(
       doc.setCreator('OmniPDF Workspace');
     }
     const optBytes = await doc.save({ useObjectStreams: true });
-    const reduction = Math.round(((originalSize - optBytes.byteLength) / originalSize) * 100);
+    // Do not make a file larger just to call it compressed. If metadata removal
+    // was requested, keep the sanitized output even when it is slightly larger.
+    const outputBytes =
+      optBytes.byteLength >= originalSize && !config.removeMetadata
+        ? new Uint8Array(srcData.slice(0))
+        : optBytes;
+    const reduction = Math.round(((originalSize - outputBytes.byteLength) / originalSize) * 100);
     return {
-      data: optBytes,
+      data: outputBytes,
       originalSize,
-      newSize: optBytes.byteLength,
+      newSize: outputBytes.byteLength,
       ratio: Math.max(0, reduction),
     };
   }
@@ -1118,8 +1134,16 @@ export async function compressPdfDocument(
   const ctx = canvas.getContext('2d', { alpha: false });
   if (!ctx) throw new Error('Canvas 2D unavailable');
 
-  const scale = config.preset === 'small' ? 0.75 : config.preset === 'balanced' ? 1.0 : 1.25;
-  const jpegQuality = config.preset === 'small' ? 0.55 : config.preset === 'balanced' ? 0.75 : 0.88;
+  const scale = config.preset === 'small'
+    ? 0.75
+    : config.preset === 'balanced'
+      ? 1.0
+      : Math.max(0.5, Math.min(1.0, config.scale));
+  const jpegQuality = config.preset === 'small'
+    ? 0.55
+    : config.preset === 'balanced'
+      ? 0.75
+      : Math.max(0.3, Math.min(0.95, config.quality));
 
   for (let i = 1; i <= total; i++) {
     onProgress?.(i, total);
@@ -1197,6 +1221,15 @@ export async function applyAnnotationsToPdf(
   srcData: ArrayBuffer | Uint8Array,
   annotations: AnnotationItem[]
 ): Promise<Uint8Array> {
+  // A black rectangle is only a visual cover; it does not reliably remove
+  // text, image pixels, form values, or other recoverable PDF objects.
+  // Fail closed rather than presenting this operation as secure redaction.
+  if (annotations.some((annotation) => annotation.type === 'redaction')) {
+    throw new Error(
+      'Secure redaction is not currently supported. A black overlay can leave the original content recoverable; use a dedicated verified redaction workflow instead.'
+    );
+  }
+
   const doc = await PDFDocument.load(srcData, { ignoreEncryption: true });
   const font = await doc.embedFont(StandardFonts.Helvetica);
   const total = doc.getPageCount();
@@ -1372,43 +1405,64 @@ export async function convertImagesToPdf(
   images: { dataUrl: string; name: string }[],
   options?: { pageSize?: 'a4' | 'letter' | 'fit'; margin?: number }
 ): Promise<Uint8Array> {
+  if (images.length === 0) {
+    throw new Error('Add at least one image before creating a PDF.');
+  }
+
   const doc = await PDFDocument.create();
   const pageSize = options?.pageSize || 'a4';
   const margin = typeof options?.margin === 'number' ? options.margin : 20;
 
   // Standard dimensions in points
   const dims = pageSize === 'letter' ? [612, 792] : [595.28, 841.89];
+  if (
+    pageSize !== 'fit' &&
+    (!Number.isFinite(margin) || margin < 0 || margin * 2 >= Math.min(dims[0], dims[1]))
+  ) {
+    throw new Error('Page margin must be non-negative and smaller than half the page size.');
+  }
 
   for (const img of images) {
+    if (!img.dataUrl || !img.dataUrl.startsWith('data:image/')) {
+      throw new Error(`Invalid image data for ${img.name || 'uploaded image'}.`);
+    }
+
     let dataUrl = img.dataUrl;
     if (
       !dataUrl.startsWith('data:image/png') &&
       !dataUrl.startsWith('data:image/jpeg') &&
       !dataUrl.startsWith('data:image/jpg')
     ) {
-      // Re-encode unsupported formats (WEBP, BMP, etc.) via canvas to clean JPEG
-      dataUrl = await new Promise<string>((resolve) => {
+      // Re-encode unsupported formats (WEBP, BMP, etc.) via canvas to clean JPEG.
+      dataUrl = await new Promise<string>((resolve, reject) => {
         const image = new Image();
         image.onload = () => {
-          const c = document.createElement('canvas');
-          c.width = image.naturalWidth || image.width;
-          c.height = image.naturalHeight || image.height;
-          const ctx = c.getContext('2d');
-          if (ctx) {
-            ctx.fillStyle = '#ffffff';
-            ctx.fillRect(0, 0, c.width, c.height);
-            ctx.drawImage(image, 0, 0);
-            resolve(c.toDataURL('image/jpeg', 0.95));
-          } else {
-            resolve(dataUrl);
+          const canvas = document.createElement('canvas');
+          canvas.width = image.naturalWidth || image.width;
+          canvas.height = image.naturalHeight || image.height;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            reject(new Error(`Could not prepare ${img.name || 'uploaded image'} for PDF conversion.`));
+            return;
+          }
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(image, 0, 0);
+          try {
+            resolve(canvas.toDataURL('image/jpeg', 0.95));
+          } catch {
+            reject(new Error(`Could not encode ${img.name || 'uploaded image'}.`));
+          } finally {
+            canvas.width = 0;
+            canvas.height = 0;
           }
         };
-        image.onerror = () => resolve(dataUrl);
+        image.onerror = () => reject(new Error(`Could not decode ${img.name || 'uploaded image'}.`));
         image.src = dataUrl;
       });
     }
 
-    const isPng = dataUrl.includes('image/png');
+    const isPng = dataUrl.startsWith('data:image/png');
     const embedded = isPng ? await doc.embedPng(dataUrl) : await doc.embedJpg(dataUrl);
 
     if (pageSize === 'fit') {
@@ -1622,24 +1676,31 @@ export async function analyzePdfHealth(srcData: ArrayBuffer | Uint8Array): Promi
 
   const firstPage = doc.getPage(0);
   const { width, height } = firstPage.getSize();
-  const isStandardA4 = Math.abs(width - 595.28) < 10 && Math.abs(height - 841.89) < 10;
+  const rotation = firstPage.getRotation().angle;
+  const effectiveWidth = rotation === 90 || rotation === 270 ? height : width;
+  const effectiveHeight = rotation === 90 || rotation === 270 ? width : height;
+  const isStandardA4 =
+    Math.abs(effectiveWidth - 595.28) < 10 &&
+    Math.abs(effectiveHeight - 841.89) < 10;
 
   // Detect text and blank pages
   let extracted = { fullText: '', pageTexts: [] as { pageNumber: number; text: string }[] };
+  let textExtractionFailed = false;
   try {
     extracted = await extractAllTextFromPdf(srcData);
   } catch {
-    // ignore
+    textExtractionFailed = true;
   }
 
   const charCount = extracted.fullText.length;
-  const isLikelyScanned = charCount < (pageCount * 30); // Very low text-to-page ratio indicates scanned images
+  const isLikelyScanned = !textExtractionFailed && charCount < (pageCount * 30);
 
   let blankPages: number[] = [];
+  let blankDetectionFailed = false;
   try {
     blankPages = await detectBlankPages(srcData);
   } catch {
-    // ignore
+    blankDetectionFailed = true;
   }
 
   const checks: HealthStatusItem[] = [];
@@ -1666,7 +1727,15 @@ export async function analyzePdfHealth(srcData: ArrayBuffer | Uint8Array): Promi
   }
 
   // Scanned vs Searchable text audit
-  if (isLikelyScanned) {
+  if (textExtractionFailed) {
+    checks.push({
+      id: 'searchable',
+      category: 'Accessibility',
+      title: 'Text Extraction Unavailable',
+      description: 'The document text could not be inspected, so searchable/scanned status is unknown.',
+      status: 'warning',
+    });
+  } else if (isLikelyScanned) {
     checks.push({
       id: 'searchable',
       category: 'Accessibility',
@@ -1687,7 +1756,15 @@ export async function analyzePdfHealth(srcData: ArrayBuffer | Uint8Array): Promi
   }
 
   // Blank pages audit
-  if (blankPages.length > 0) {
+  if (blankDetectionFailed) {
+    checks.push({
+      id: 'blank',
+      category: 'Structure',
+      title: 'Blank-Page Scan Unavailable',
+      description: 'Blank-page detection could not complete; no conclusion about blank pages can be made.',
+      status: 'warning',
+    });
+  } else if (blankPages.length > 0) {
     checks.push({
       id: 'blank',
       category: 'Structure',
@@ -1708,7 +1785,7 @@ export async function analyzePdfHealth(srcData: ArrayBuffer | Uint8Array): Promi
   }
 
   // Privacy / Metadata audit
-  const hasMetadata = Boolean(title || author || producer);
+  const hasMetadata = Boolean(title || author || producer || creationDate);
   if (hasMetadata) {
     checks.push({
       id: 'meta',
@@ -1735,11 +1812,15 @@ export async function analyzePdfHealth(srcData: ArrayBuffer | Uint8Array): Promi
   return {
     fileSize,
     pageCount,
-    pdfVersion: 'PDF 1.7 / Modern',
+    pdfVersion: (() => {
+      const header = new TextDecoder('latin1').decode(srcData.slice(0, 16));
+      const match = header.match(/%PDF-(\\d\\.\\d)/);
+      return match ? `PDF ${match[1]}` : 'Unknown';
+    })(),
     isEncrypted: false,
     hasMetadata,
     metadata: { title, author, producer, creationDate },
-    dimensions: { width, height, isStandardA4 },
+    dimensions: { width: effectiveWidth, height: effectiveHeight, isStandardA4 },
     blankPageIndices: blankPages,
     estimatedTextChars: charCount,
     isLikelyScanned,
@@ -1758,13 +1839,16 @@ export async function runOcrOnImageDataUrl(
 ): Promise<{ text: string; confidence: number }> {
   const worker = await createWorker(language);
 
-  const ret = await worker.recognize(imageDataUrl);
-  await worker.terminate();
-
-  return {
-    text: ret.data.text,
-    confidence: ret.data.confidence,
-  };
+  try {
+    const ret = await worker.recognize(imageDataUrl);
+    return {
+      text: ret.data.text,
+      confidence: ret.data.confidence,
+    };
+  } finally {
+    // Always release the WASM worker, including when recognition fails.
+    await worker.terminate();
+  }
 }
 
 /**
@@ -1842,8 +1926,14 @@ export async function runDetailedOcrOnImageDataUrl(
   language = 'eng'
 ): Promise<OcrDetailedResult> {
   const worker = await createWorker(language);
-  const ret = await worker.recognize(imageDataUrl);
-  await worker.terminate();
+  let ret: Awaited<ReturnType<typeof worker.recognize>>;
+
+  try {
+    ret = await worker.recognize(imageDataUrl);
+  } finally {
+    // Always release the WASM worker, including when recognition fails.
+    await worker.terminate();
+  }
 
   const lines: OcrLineItem[] = [];
 
@@ -3660,22 +3750,22 @@ export async function applyPermanentRedactionsWithReport(
     }
   } catch {}
 
-  const isVerified = leaksFound.length === 0;
-
+  // Text extraction alone cannot prove that raster pixels or unreferenced objects were removed.
   return {
-    success: true,
+    // This implementation applies visual covers and performs best-effort text
+    // stream edits, but cannot prove removal of raster pixels or every PDF object.
+    success: false,
     pdfBytes: exportedBytes,
     pagesProcessed: pagesProcessedSet.size,
     redactionsApplied,
     annotationsRemoved,
     formFieldsScrubbed,
     metadataScrubbed,
-    partiallySupported: !isVerified,
-    unsupportedReason: isVerified
-      ? undefined
-      : 'Certain text tokens are embedded in non-standard encoding or vector paths; visual coverage was applied.',
+    partiallySupported: true,
+    unsupportedReason:
+      'Not safe to certify as permanent: visual overlays and best-effort text-stream edits cannot guarantee removal of raster image pixels, hidden objects, or all text encodings.',
     verificationResult: {
-      verified: isVerified,
+      verified: false,
       leaksFound,
       neighboringTextIntact,
     },
@@ -3691,6 +3781,11 @@ export async function applyPermanentRedactionsToPdf(
   redactions: RedactionItem[]
 ): Promise<Uint8Array> {
   const report = await applyPermanentRedactionsWithReport(pdfBytes, redactions);
+  if (!report.success) {
+    throw new Error(
+      report.unsupportedReason || 'Redaction could not be verified as permanent.'
+    );
+  }
   return report.pdfBytes;
 }
 

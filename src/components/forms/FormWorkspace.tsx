@@ -40,27 +40,40 @@ export const FormWorkspace: React.FC = () => {
 
   // Detect form fields on file load
   useEffect(() => {
-    if (!currentFile) return;
+    if (!currentFile) {
+      setFields([]);
+      setFieldValues({});
+      setIsScanning(false);
+      return;
+    }
+
+    let active = true;
+    setIsScanning(true);
+    setFields([]);
+    setFieldValues({});
 
     const detect = async () => {
-      setIsScanning(true);
       try {
         const detected = await getFormFieldsFromPdf(currentFile.data);
+        if (!active) return;
         setFields(detected);
 
         const initialValues: Record<string, string | boolean> = {};
-        detected.forEach((f) => {
-          initialValues[f.name] = f.value;
+        detected.forEach((field) => {
+          initialValues[field.name] = field.value;
         });
         setFieldValues(initialValues);
       } catch (err) {
-        console.warn(err);
+        if (active) console.warn(err);
       } finally {
-        setIsScanning(false);
+        if (active) setIsScanning(false);
       }
     };
 
-    detect();
+    void detect();
+    return () => {
+      active = false;
+    };
   }, [currentFile]);
 
   const handleFieldValueChange = (name: string, value: string | boolean) => {

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ScanText,
   FileText,
@@ -15,7 +15,7 @@ import {
 import { usePdf } from '../../context/PdfContext';
 import { Button } from '../ui/Button';
 import { FileDropzone } from '../common/FileDropzone';
-import { renderPageAtScale, runOcrOnImageDataUrl } from '../../lib/pdf/pdf-engine';
+import { renderPageToCanvas, runOcrOnImageDataUrl } from '../../lib/pdf/pdf-engine';
 import { downloadBlob } from '../../lib/utils';
 
 export const OcrWorkspace: React.FC = () => {
@@ -29,6 +29,18 @@ export const OcrWorkspace: React.FC = () => {
   const [statusMessage, setStatusMessage] = useState('');
   const [copied, setCopied] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
+  const ocrRequestRef = useRef(0);
+  const embeddedExtractionRequestRef = useRef(0);
+
+  useEffect(() => {
+    ocrRequestRef.current += 1;
+    embeddedExtractionRequestRef.current += 1;
+    setExtractedText('');
+    setStatusMessage('');
+    setIsRecognizing(false);
+    setOcrProgress(0);
+    setCopied(false);
+  }, [currentFile?.id, currentFile?.lastModified]);
 
   const languages = [
     { code: 'eng', name: 'English' },
@@ -41,20 +53,30 @@ export const OcrWorkspace: React.FC = () => {
 
   // Quick instant extract of embedded text
   const handleExtractEmbedded = async () => {
+    const requestId = ++embeddedExtractionRequestRef.current;
+    const documentId = currentFile?.id;
+    setIsRecognizing(true);
     try {
       setStatusMessage('Extracting embedded text streams...');
       const text = await extractAllTextAction();
+      if (requestId !== embeddedExtractionRequestRef.current || currentFile?.id !== documentId) return;
       setExtractedText(text);
       setStatusMessage('');
     } catch (err: any) {
-      console.error(err);
-      setStatusMessage('Failed to extract embedded text');
+      if (requestId === embeddedExtractionRequestRef.current) {
+        console.error(err);
+        setStatusMessage('Failed to extract embedded text');
+      }
+    } finally {
+      if (requestId === embeddedExtractionRequestRef.current) setIsRecognizing(false);
     }
   };
 
   // Optical Character Recognition (OCR) on rendered pages
   const handleRunOcr = async () => {
-    if (!currentFile) return;
+    if (!currentFile || pages.length === 0) return;
+    const requestId = ++ocrRequestRef.current;
+    const documentId = currentFile.id;
 
     setIsRecognizing(true);
     setOcrProgress(5);
@@ -65,37 +87,68 @@ export const OcrWorkspace: React.FC = () => {
       let combinedOcrText = '';
 
       for (let i = 0; i < pageIndices.length; i++) {
+        if (requestId !== ocrRequestRef.current) return;
         const pageIdx = pageIndices[i];
+        const pageItem = pages[pageIdx];
+        if (!pageItem) continue;
         const pageNum = pageIdx + 1;
         setStatusMessage(`Rendering high-res page ${pageNum} of ${pageIndices.length}...`);
         setOcrProgress(Math.round(((i + 0.2) / pageIndices.length) * 100));
 
-        // Render page at 2.0x scale (144-150 DPI) for optimal OCR accuracy
-        const { dataUrl: thumbUrl } = await renderPageAtScale(currentFile.data, pageNum, 2.0, { format: 'image/png' });
+        // Follow the organizer's source-page mapping and rotation.
+        const canvas = document.createElement('canvas');
+        let thumbUrl: string;
+        try {
+          await renderPageToCanvas(
+            currentFile.data,
+            pageItem.originalIndex + 1,
+            canvas,
+            2.0,
+            pageItem.rotation
+          );
+          thumbUrl = canvas.toDataURL('image/png');
+        } finally {
+          canvas.width = 0;
+          canvas.height = 0;
+        }
 
+        if (requestId !== ocrRequestRef.current) return;
         setStatusMessage(`Recognizing optical text on page ${pageNum}...`);
         const pageText = await runOcrOnImageDataUrl(thumbUrl, ocrLanguage);
+        if (requestId !== ocrRequestRef.current) return;
 
         combinedOcrText += `\n--- PAGE ${pageNum} ---\n\n${pageText}\n`;
         setOcrProgress(Math.round(((i + 1) / pageIndices.length) * 100));
       }
 
+      if (requestId !== ocrRequestRef.current || currentFile?.id !== documentId) return;
       setExtractedText(combinedOcrText.trim());
       setStatusMessage('');
     } catch (err: any) {
-      console.error('OCR failed', err);
-      setStatusMessage(`OCR Error: ${err.message || 'Recognition failed'}`);
+      if (requestId === ocrRequestRef.current) {
+        console.error('OCR failed', err);
+        setStatusMessage(`OCR Error: ${err.message || 'Recognition failed'}`);
+      }
     } finally {
-      setIsRecognizing(false);
-      setOcrProgress(0);
+      if (requestId === ocrRequestRef.current) {
+        setIsRecognizing(false);
+        setOcrProgress(0);
+      }
     }
   };
 
   const handleCopyText = async () => {
     if (!extractedText) return;
-    await navigator.clipboard.writeText(extractedText);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error('Clipboard access is unavailable in this browser.');
+      }
+      await navigator.clipboard.writeText(extractedText);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setStatusMessage('Could not copy text. Select the extracted text and copy it manually.');
+    }
   };
 
   const handleDownloadTxt = () => {
@@ -211,6 +264,7 @@ export const OcrWorkspace: React.FC = () => {
           <div className="flex gap-2">
             <button
               onClick={() => setTargetScope('all')}
+              disabled={isRecognizing}
               className={`flex-1 py-2 px-3 rounded-xl border text-xs font-medium transition-all ${
                 targetScope === 'all'
                   ? 'border-brand-600 bg-brand-50 text-brand-700 dark:bg-brand-950/60 dark:text-brand-300 font-semibold'
@@ -221,6 +275,7 @@ export const OcrWorkspace: React.FC = () => {
             </button>
             <button
               onClick={() => setTargetScope('first')}
+              disabled={isRecognizing}
               className={`flex-1 py-2 px-3 rounded-xl border text-xs font-medium transition-all ${
                 targetScope === 'first'
                   ? 'border-brand-600 bg-brand-50 text-brand-700 dark:bg-brand-950/60 dark:text-brand-300 font-semibold'

@@ -35,14 +35,27 @@ export const PdfCompare: React.FC = () => {
   const [thumbUrlB, setThumbUrlB] = useState<string | null>(null);
   const [loadingThumbs, setLoadingThumbs] = useState(false);
 
+  useEffect(() => {
+    setPageIndexA(0);
+    setThumbUrlA(null);
+  }, [currentFile?.id]);
+
+  useEffect(() => {
+    setPageIndexA((index) => Math.min(index, Math.max(0, pages.length - 1)));
+  }, [pages.length]);
+
   // Load thumb for Doc A
   useEffect(() => {
     if (!currentFile) return;
     let isCancelled = false;
 
-    renderPageThumbnail(currentFile.data, pageIndexA, 1.2).then((url) => {
-      if (!isCancelled) setThumbUrlA(url);
-    });
+    renderPageThumbnail(currentFile.data, pageIndexA + 1, 1.2)
+      .then((url) => {
+        if (!isCancelled) setThumbUrlA(url);
+      })
+      .catch(() => {
+        if (!isCancelled) setThumbUrlA(null);
+      });
 
     return () => {
       isCancelled = true;
@@ -54,9 +67,13 @@ export const PdfCompare: React.FC = () => {
     if (!secondDoc) return;
     let isCancelled = false;
 
-    renderPageThumbnail(secondDoc.data, pageIndexB, 1.2).then((url) => {
-      if (!isCancelled) setThumbUrlB(url);
-    });
+    renderPageThumbnail(secondDoc.data, pageIndexB + 1, 1.2)
+      .then((url) => {
+        if (!isCancelled) setThumbUrlB(url);
+      })
+      .catch(() => {
+        if (!isCancelled) setThumbUrlB(null);
+      });
 
     return () => {
       isCancelled = true;
@@ -67,29 +84,46 @@ export const PdfCompare: React.FC = () => {
     try {
       const buffer = await file.arrayBuffer();
       const meta = await validatePdf(buffer);
+      const pageCount = meta.pageCount || 1;
       setSecondDoc({
         name: file.name,
         size: file.size,
-        pageCount: meta.pageCount || 1,
+        pageCount,
         data: buffer,
       });
-      setPageIndexB(0);
+      setThumbUrlB(null);
+      setPageIndexB(isSynced ? Math.min(pageIndexA, pageCount - 1) : 0);
     } catch (e) {
       console.error('Failed to load second PDF', e);
     }
   };
 
   const handlePrevPage = () => {
-    if (pageIndexA > 0) setPageIndexA((p) => p - 1);
-    if (isSynced && secondDoc && pageIndexB > 0) {
-      setPageIndexB((p) => p - 1);
+    if (isSynced && secondDoc) {
+      const nextIndex = Math.max(0, pageIndexA - 1);
+      setPageIndexA(nextIndex);
+      setPageIndexB(Math.min(nextIndex, secondDoc.pageCount - 1));
+      return;
     }
+    if (pageIndexA > 0) setPageIndexA((p) => p - 1);
+    if (secondDoc && pageIndexB > 0) setPageIndexB((p) => p - 1);
   };
 
   const handleNextPage = () => {
+    if (isSynced && secondDoc) {
+      const nextIndex = Math.min(pageIndexA + 1, pages.length - 1);
+      setPageIndexA(nextIndex);
+      setPageIndexB(Math.min(nextIndex, secondDoc.pageCount - 1));
+      return;
+    }
     if (currentFile && pageIndexA < pages.length - 1) setPageIndexA((p) => p + 1);
-    if (isSynced && secondDoc && pageIndexB < secondDoc.pageCount - 1) {
-      setPageIndexB((p) => p + 1);
+  };
+
+  const handleToggleSync = () => {
+    const nextSynced = !isSynced;
+    setIsSynced(nextSynced);
+    if (nextSynced && secondDoc) {
+      setPageIndexB(Math.min(pageIndexA, secondDoc.pageCount - 1));
     }
   };
 
@@ -139,7 +173,7 @@ export const PdfCompare: React.FC = () => {
         {/* Sync Toggle & Controls */}
         <div className="flex items-center gap-3">
           <button
-            onClick={() => setIsSynced(!isSynced)}
+            onClick={handleToggleSync}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all ${
               isSynced
                 ? 'border-brand-600 bg-brand-50 text-brand-700 dark:bg-brand-950/60 dark:text-brand-300'
