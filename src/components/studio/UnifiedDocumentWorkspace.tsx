@@ -232,13 +232,15 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
     const renderCanvas = document.createElement('canvas');
 
     try {
+      const sourcePageIndex = currentPageItem?.originalIndex ?? currentPageIndex;
+      const pageRotation = currentPageItem?.rotation ?? 0;
       setStatusMessage(`Rendering Page ${currentPageIndex + 1} at ${Math.round(scale * 100)}% zoom...`);
       await renderPageToCanvas(
         currentFile.data,
-        currentPageIndex + 1,
+        sourcePageIndex + 1,
         renderCanvas,
         scale,
-        0
+        pageRotation
       );
 
       if (requestId !== renderRequestRef.current || !canvasRef.current) return;
@@ -260,7 +262,7 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
       renderCanvas.width = 0;
       renderCanvas.height = 0;
     }
-  }, [currentFile, currentPageIndex, scale]);
+  }, [currentFile, currentPageIndex, currentPageItem?.originalIndex, currentPageItem?.rotation, scale]);
 
   useEffect(() => {
     void renderActivePage();
@@ -277,7 +279,8 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
     setIsLoadingVectorText(true);
     setSelectedVectorItem(null);
 
-    extractPageTextItems(currentFile.data, currentPageIndex + 1)
+    const sourcePageIndex = currentPageItem?.originalIndex ?? currentPageIndex;
+    extractPageTextItems(currentFile.data, sourcePageIndex + 1)
       .then((items) => {
         if (isMounted) {
           setVectorItems(items);
@@ -295,24 +298,26 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
     return () => {
       isMounted = false;
     };
-  }, [currentFile, currentPageIndex, mode]);
+  }, [currentFile, currentPageIndex, currentPageItem?.originalIndex, mode]);
 
   // Phase 3: Auto-route to scanned reconstruction if current page is scanned or hybrid
   useEffect(() => {
     if (mode === 'edit-text') {
-      const cls = getPageClassification(currentPageIndex);
+      const sourcePageIndex = currentPageItem?.originalIndex ?? currentPageIndex;
+      const cls = getPageClassification(sourcePageIndex);
       if (cls?.type === 'scanned' || cls?.type === 'hybrid') {
         setMode('scanned-ocr');
       }
     }
-  }, [currentPageIndex, mode, getPageClassification]);
+  }, [currentPageIndex, currentPageItem?.originalIndex, mode, getPageClassification]);
 
   // Phase 5: For hybrid pages in 'scanned-ocr' mode, immediately load text layer items as OCR words
   useEffect(() => {
     if (!currentFile || mode !== 'scanned-ocr') return;
-    const cls = getPageClassification(currentPageIndex);
+    const sourcePageIndex = currentPageItem?.originalIndex ?? currentPageIndex;
+    const cls = getPageClassification(sourcePageIndex);
     if ((cls?.type === 'hybrid' || cls?.type === 'scanned') && ocrWords.length === 0) {
-      extractPageTextItems(currentFile.data, currentPageIndex + 1)
+      extractPageTextItems(currentFile.data, sourcePageIndex + 1)
         .then((items) => {
           if (items.length > 0) {
             const words: OcrWordItem[] = items.map((it, idx) => ({
@@ -333,7 +338,7 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
           console.warn('Hybrid OCR text extraction warning:', err);
         });
     }
-  }, [currentFile, currentPageIndex, mode, getPageClassification, ocrWords.length]);
+  }, [currentFile, currentPageIndex, currentPageItem?.originalIndex, mode, getPageClassification, ocrWords.length]);
 
   // Global Keyboard Shortcuts (Ctrl+Z, Ctrl+Y, Ctrl+S, Ctrl+F, Escape, Arrow keys)
   useEffect(() => {
@@ -956,13 +961,33 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
         const fileName = `${exportName.replace(/\.[^.]+$/, '')}.txt`;
         await downloadBlob(blob, fileName);
       } else if (exportFormat === 'images-zip') {
-        const images = await convertPdfToImages(activePdfData, 'image/jpeg');
         const JSZip = (await import('jszip')).default;
         const zip = new JSZip();
-        images.forEach((img, idx) => {
-          const base64 = img.dataUrl.split(',')[1];
-          zip.file(`page-${idx + 1}.jpg`, base64, { base64: true });
-        });
+
+        for (let idx = 0; idx < pages.length; idx++) {
+          const page = pages[idx];
+          const canvas = document.createElement('canvas');
+          try {
+            await renderPageToCanvas(
+              activePdfData instanceof Uint8Array ? activePdfData.slice().buffer : activePdfData,
+              page.originalIndex + 1,
+              canvas,
+              1.5,
+              page.rotation
+            );
+            const blob = await new Promise<Blob>((resolve, reject) => {
+              canvas.toBlob((result) => {
+                if (result) resolve(result);
+                else reject(new Error(`Could not encode page ${idx + 1}.`));
+              }, 'image/jpeg', 0.92);
+            });
+            zip.file(`page-${idx + 1}.jpg`, blob);
+          } finally {
+            canvas.width = 0;
+            canvas.height = 0;
+          }
+        }
+
         const zipBlob = await zip.generateAsync({ type: 'blob' });
         const fileName = `${exportName.replace(/\.[^.]+$/, '')}-images.zip`;
         await downloadBlob(zipBlob, fileName);
