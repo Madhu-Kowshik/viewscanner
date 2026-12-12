@@ -198,6 +198,7 @@ export const PdfProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     timestamp: number;
   } | null>(null);
   const savedSessionDataRef = useRef<ArrayBuffer | null>(null);
+  const loadRequestIdRef = useRef(0);
 
   // Check IndexedDB for previous autosaved session
   useEffect(() => {
@@ -269,6 +270,7 @@ export const PdfProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const loadFile = useCallback(
     async (fileInput: File | { data: ArrayBuffer; name: string }): Promise<boolean> => {
+      const requestId = ++loadRequestIdRef.current;
       clearResult();
       setProcessing({ status: 'reading', message: 'Reading and validating PDF...' });
 
@@ -309,6 +311,7 @@ export const PdfProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
 
         const validation = await validatePdf(buffer);
+        if (requestId !== loadRequestIdRef.current) return false;
         if (!validation.valid) {
           if (validation.isEncrypted) {
             setPendingEncryptedFile({ file: fileInput, buffer });
@@ -337,10 +340,6 @@ export const PdfProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           lastModified: Date.now(),
         };
 
-        setCurrentFile(fileInfo);
-        setUndoStack([]);
-        setRedoStack([]);
-
         setProcessing({
           status: 'processing',
           message: 'Extracting page structure...',
@@ -348,6 +347,8 @@ export const PdfProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         });
 
         const metaPages = await getDocumentPagesMetadata(buffer);
+        if (requestId !== loadRequestIdRef.current) return false;
+
         const newPageItems: PdfPageItem[] = metaPages.map((meta, idx) => ({
           id: generateId(),
           originalIndex: idx,
@@ -357,6 +358,9 @@ export const PdfProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           aspectRatio: meta.aspectRatio,
         }));
 
+        setCurrentFile(fileInfo);
+        setUndoStack([]);
+        setRedoStack([]);
         setPages(newPageItems);
         setSelectedPageIds(new Set());
 
@@ -376,6 +380,7 @@ export const PdfProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         // Structural Document & Page Classification (distinguishing vector, scanned, hybrid)
         try {
           const classification = await classifyPdfDocument(buffer);
+          if (requestId !== loadRequestIdRef.current) return false;
           setDocumentClassification(classification);
           setDocumentType(classification.documentType);
           setProcessing({
@@ -413,6 +418,7 @@ export const PdfProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
         return true;
       } catch (err: unknown) {
+        if (requestId !== loadRequestIdRef.current) return false;
         setProcessing({
           status: 'error',
           message: err instanceof Error ? err.message : 'Failed to read PDF.',
@@ -481,6 +487,7 @@ export const PdfProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [loadFile]);
 
   const clearCurrentFile = useCallback(() => {
+    loadRequestIdRef.current += 1;
     setCurrentFile(null);
     setPages([]);
     setSelectedPageIds(new Set());
