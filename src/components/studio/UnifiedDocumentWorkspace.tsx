@@ -136,6 +136,7 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
   const containerRef = useRef<HTMLDivElement>(null);
   const viewportWrapperRef = useRef<HTMLDivElement>(null);
   const renderRequestRef = useRef(0);
+  const searchRequestRef = useRef(0);
 
   // --- TRUE VECTOR TEXT EDIT STATE ---
   const [vectorItems, setVectorItems] = useState<PdfTextItemInfo[]>([]);
@@ -196,6 +197,7 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
 
   // Reset document-specific workspace state when the source PDF changes.
   useEffect(() => {
+    searchRequestRef.current += 1;
     setCurrentPageIndex(0);
     setExportName(currentFile?.name || 'document.pdf');
     setSearchQuery('');
@@ -421,21 +423,23 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
   // Execute in-document text search
   const handlePerformSearch = async () => {
     if (!currentFile || !searchQuery.trim()) return;
+    const requestId = ++searchRequestRef.current;
+    const documentId = currentFile.id;
     setStatusMessage(`Searching for "${searchQuery}" across ${totalPages} pages...`);
+
     try {
-      const fullText = await extractAllTextFromPdf(currentFile.data);
       const matches: { pageIndex: number; text: string }[] = [];
       const lowerQ = searchQuery.toLowerCase();
-      
-      // Page by page scan
+
       for (let p = 0; p < totalPages; p++) {
+        if (requestId !== searchRequestRef.current) return;
         const pageItems = await extractPageTextItems(currentFile.data, p + 1);
+        if (requestId !== searchRequestRef.current) return;
         const match = pageItems.find((item) => item.text.toLowerCase().includes(lowerQ));
-        if (match) {
-          matches.push({ pageIndex: p, text: match.text });
-        }
+        if (match) matches.push({ pageIndex: p, text: match.text });
       }
 
+      if (requestId !== searchRequestRef.current || currentFile?.id !== documentId) return;
       setSearchResults(matches);
       setCurrentMatchIdx(0);
       if (matches.length > 0) {
@@ -445,7 +449,10 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
         setStatusMessage('No matches found in document');
       }
     } catch (err) {
-      console.error('Search failed:', err);
+      if (requestId === searchRequestRef.current) {
+        console.error('Search failed:', err);
+        setStatusMessage('Search failed. Please try again.');
+      }
     }
   };
 
@@ -939,7 +946,8 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
       }
 
       if (exportFormat === 'pdf') {
-        const blob = new Blob([activePdfData as any], { type: 'application/pdf' });
+        const blobData = activePdfData instanceof Uint8Array ? activePdfData.slice().buffer : activePdfData;
+        const blob = new Blob([blobData], { type: 'application/pdf' });
         const fileName = exportName.endsWith('.pdf') ? exportName : `${exportName}.pdf`;
         await downloadBlob(blob, fileName);
       } else if (exportFormat === 'text') {
