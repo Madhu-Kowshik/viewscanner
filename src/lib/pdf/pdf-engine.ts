@@ -165,6 +165,16 @@ export async function unlockPasswordProtectedPdf(
     const pdf = await loadingTask.promise;
     const numPages = pdf.numPages;
 
+    // Decryption fallback reconstructs page pixels through Canvas. In a
+    // non-browser runtime, refuse rather than silently returning blank pages.
+    if (typeof document === 'undefined') {
+      await pdf.destroy();
+      return {
+        success: false,
+        error: 'Password unlock reconstruction requires a browser canvas. No output was generated.',
+      };
+    }
+
     // 3. High-fidelity visual reconstruction into an unlocked PDF
     const newDoc = await PDFDocument.create();
     const dimensions: { width: number; height: number }[] = [];
@@ -174,33 +184,33 @@ export async function unlockPasswordProtectedPdf(
       const origViewport = page.getViewport({ scale: 1.0 });
       dimensions.push({ width: origViewport.width, height: origViewport.height });
 
-      if (typeof document !== 'undefined') {
-        const viewport = page.getViewport({ scale: 2.0 }); // 144-150 DPI render
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.floor(viewport.width);
-        canvas.height = Math.floor(viewport.height);
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          await page.render({ canvasContext: ctx, viewport }).promise;
-          const pngUrl = canvas.toDataURL('image/png');
-          const binaryStr = atob(pngUrl.split(',')[1]);
-          const pngBytes = new Uint8Array(binaryStr.length);
-          for (let j = 0; j < binaryStr.length; j++) {
-            pngBytes[j] = binaryStr.charCodeAt(j);
-          }
-          const embeddedImg = await newDoc.embedPng(pngBytes);
-          const newPage = newDoc.addPage([origViewport.width, origViewport.height]);
-          newPage.drawImage(embeddedImg, {
-            x: 0,
-            y: 0,
-            width: origViewport.width,
-            height: origViewport.height,
-          });
-        }
-      } else {
-        // Node.js test environment fallback: add blank page matching exact dimensions
-        newDoc.addPage([origViewport.width, origViewport.height]);
+      const viewport = page.getViewport({ scale: 2.0 }); // 144-150 DPI render
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.floor(viewport.width);
+      canvas.height = Math.floor(viewport.height);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        await pdf.destroy();
+        throw new Error('Canvas context unavailable during password unlock reconstruction.');
       }
+
+      await page.render({ canvasContext: ctx, viewport }).promise;
+      const pngUrl = canvas.toDataURL('image/png');
+      const binaryStr = atob(pngUrl.split(',')[1]);
+      const pngBytes = new Uint8Array(binaryStr.length);
+      for (let j = 0; j < binaryStr.length; j++) {
+        pngBytes[j] = binaryStr.charCodeAt(j);
+      }
+      const embeddedImg = await newDoc.embedPng(pngBytes);
+      const newPage = newDoc.addPage([origViewport.width, origViewport.height]);
+      newPage.drawImage(embeddedImg, {
+        x: 0,
+        y: 0,
+        width: origViewport.width,
+        height: origViewport.height,
+      });
+      canvas.width = 0;
+      canvas.height = 0;
     }
 
     const savedBytes = await newDoc.save();
