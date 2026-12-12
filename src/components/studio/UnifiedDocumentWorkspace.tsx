@@ -137,6 +137,7 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
   const viewportWrapperRef = useRef<HTMLDivElement>(null);
   const renderRequestRef = useRef(0);
   const searchRequestRef = useRef(0);
+  const ocrRequestRef = useRef(0);
 
   // --- TRUE VECTOR TEXT EDIT STATE ---
   const [vectorItems, setVectorItems] = useState<PdfTextItemInfo[]>([]);
@@ -199,6 +200,7 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
   // Reset document-specific workspace state when the source PDF changes.
   useEffect(() => {
     searchRequestRef.current += 1;
+    ocrRequestRef.current += 1;
     setCurrentPageIndex(0);
     setExportName(currentFile?.name || 'document.pdf');
     setSearchQuery('');
@@ -220,6 +222,14 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
   useEffect(() => {
     setCurrentPageIndex((index) => Math.min(index, Math.max(0, totalPages - 1)));
   }, [totalPages]);
+
+  // Cancel page-specific OCR whenever the selected source page changes.
+  useEffect(() => {
+    ocrRequestRef.current += 1;
+    setOcrWords([]);
+    setSelectedOcrWord(null);
+    setIsOcrRunning(false);
+  }, [currentFile?.id, currentPageIndex, currentPageItem?.originalIndex]);
 
   // Sync mode from props if changed externally
   useEffect(() => {
@@ -315,30 +325,33 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
   // Phase 5: For hybrid pages in 'scanned-ocr' mode, immediately load text layer items as OCR words
   useEffect(() => {
     if (!currentFile || mode !== 'scanned-ocr') return;
+    let active = true;
     const sourcePageIndex = currentPageItem?.originalIndex ?? currentPageIndex;
     const cls = getPageClassification(sourcePageIndex);
     if ((cls?.type === 'hybrid' || cls?.type === 'scanned') && ocrWords.length === 0) {
       extractPageTextItems(currentFile.data, sourcePageIndex + 1)
         .then((items) => {
-          if (items.length > 0) {
-            const words: OcrWordItem[] = items.map((it, idx) => ({
-              id: `hybrid_word_${currentPageIndex + 1}_${idx}`,
-              text: it.text,
-              bbox: {
-                x0: it.x,
-                y0: it.y,
-                x1: it.x + it.width,
-                y1: it.y + it.height,
-              },
-              confidence: 95,
-            }));
-            setOcrWords(words);
-          }
+          if (!active || items.length === 0) return;
+          const words: OcrWordItem[] = items.map((it, idx) => ({
+            id: `hybrid_word_${currentPageIndex + 1}_${idx}`,
+            text: it.text,
+            bbox: {
+              x0: it.x,
+              y0: it.y,
+              x1: it.x + it.width,
+              y1: it.y + it.height,
+            },
+            confidence: 95,
+          }));
+          setOcrWords(words);
         })
         .catch((err) => {
-          console.warn('Hybrid OCR text extraction warning:', err);
+          if (active) console.warn('Hybrid OCR text extraction warning:', err);
         });
     }
+    return () => {
+      active = false;
+    };
   }, [currentFile, currentPageIndex, currentPageItem?.originalIndex, mode, getPageClassification, ocrWords.length]);
 
   // Global Keyboard Shortcuts (Ctrl+Z, Ctrl+Y, Ctrl+S, Ctrl+F, Escape, Arrow keys)
@@ -635,7 +648,9 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
 
   // --- SCANNED OCR HANDLERS ---
   const handleRunOcrOnCurrentPage = async () => {
-    if (!canvasRef.current) return;
+    if (!currentFile || !canvasRef.current) return;
+    const requestId = ++ocrRequestRef.current;
+    const documentId = currentFile.id;
     try {
       setIsOcrRunning(true);
       setStatusMessage(`Running Tesseract Neural OCR (${ocrLang}) on page ${currentPageIndex + 1}...`);
@@ -643,6 +658,7 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
       const cvsH = canvasRef.current.height || 1;
       const dataUrl = canvasRef.current.toDataURL('image/png');
       const result = await runDetailedOcrOnImageDataUrl(dataUrl, ocrLang);
+      if (requestId !== ocrRequestRef.current || currentFile?.id !== documentId) return;
       const allWords: OcrWordItem[] = [];
       result.lines.forEach((l) => {
         l.words.forEach((w) => {
@@ -662,10 +678,12 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
       setOcrWords(allWords);
       setStatusMessage(`OCR detected ${allWords.length} words with ${Math.round(result.confidence)}% confidence.`);
     } catch (err) {
-      console.error('OCR failed:', err);
-      setStatusMessage('OCR scan encountered an issue.');
+      if (requestId === ocrRequestRef.current) {
+        console.error('OCR failed:', err);
+        setStatusMessage('OCR scan encountered an issue.');
+      }
     } finally {
-      setIsOcrRunning(false);
+      if (requestId === ocrRequestRef.current) setIsOcrRunning(false);
     }
   };
 
