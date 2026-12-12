@@ -55,13 +55,17 @@ export function usePwaInstall() {
       return null;
     }
 
+    // The browser's install prompt event is single-use. Clear it before
+    // prompting so a dismissed/failed prompt cannot be invoked a second time.
+    const promptEvent = deferredPrompt;
+    setDeferredPrompt(null);
+    setIsInstallable(false);
+
     try {
-      await deferredPrompt.prompt();
-      const choiceResult = await deferredPrompt.userChoice;
+      await promptEvent.prompt();
+      const choiceResult = await promptEvent.userChoice;
       if (choiceResult.outcome === 'accepted') {
         setIsInstalled(true);
-        setIsInstallable(false);
-        setDeferredPrompt(null);
       }
       return choiceResult.outcome;
     } catch {
