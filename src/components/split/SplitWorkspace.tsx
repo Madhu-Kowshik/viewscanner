@@ -33,7 +33,7 @@ export const SplitWorkspace: React.FC = () => {
       { id: generateId(), start: 1, end: midpoint, name: 'Part 1' },
       { id: generateId(), start: midpoint + 1, end: total, name: 'Part 2' },
     ]);
-  }, [currentFile?.id, currentFile?.pageCount]);
+  }, [currentFile?.id, currentFile?.pageCount, currentFile?.lastModified]);
 
   if (!currentFile) {
     return (
