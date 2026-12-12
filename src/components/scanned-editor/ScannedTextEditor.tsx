@@ -129,7 +129,12 @@ export const ScannedTextEditor: React.FC = () => {
     setImageDims({ width: 0, height: 0 });
     setIsAnalyzing(false);
     setAnalysisStatus('');
-  }, [currentFile?.id]);
+  }, [currentFile?.id, currentFile?.lastModified]);
+
+  // Keep the selected page within the current document after page operations.
+  useEffect(() => {
+    setActivePageIndex((index) => Math.min(index, Math.max(0, pages.length - 1)));
+  }, [pages.length]);
 
   // Invalidate OCR work when the user changes document or page.
   useEffect(() => {
