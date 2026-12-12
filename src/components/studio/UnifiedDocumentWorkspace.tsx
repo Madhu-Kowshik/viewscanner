@@ -758,7 +758,9 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
       setAnnotations([]);
       setStatusMessage('Annotations applied successfully');
     } catch (err) {
+      const message = err instanceof Error ? err.message : 'Could not apply annotations.';
       console.error('Annotation burn error:', err);
+      setStatusMessage(message);
     }
   };
 
@@ -1638,7 +1640,7 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
                 <div className="border-b border-slate-100 dark:border-slate-800 pb-2">
                   <h3 className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
                     <PenTool className="w-4 h-4 text-brand-600" />
-                    <span>Markup, Redact & Draw</span>
+                    <span>Markup, Blackout & Draw</span>
                   </h3>
                 </div>
 
