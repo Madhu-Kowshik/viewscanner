@@ -14,7 +14,7 @@
  *  7. Complete line edit & positioning
  *  8. Multi-page edits persistence across pages
  *  9. High-DPI coordinate preservation (A4 595.28 x 841.89 pt)
- * 10. True Permanent Redaction: SECRET12345 purged from content stream
+ * 10. Redaction safety: best-effort visual overlays are never certified as permanent
  * 11. Real PDF Encryption: AES-256 password protection & verification
  * 12. Independent per-page watermark processing (no premature document exit)
  * 13. Centralized Export Validation Layer (validateExportedPdf)
@@ -708,6 +708,28 @@ async function run() {
     assert(res.data.byteLength > 0, 'TEST 25A: compressPdfDocument (structural) produced valid bytes');
     const reopened = await PDFDocument.load(res.data);
     assert(reopened.getPageCount() === 1, 'TEST 25B: Structural compression preserved page count & vector layout');
+
+    const highQuality = await compressPdfDocument(bytes, {
+      preset: 'high',
+      quality: 0.85,
+      scale: 0.9,
+      removeMetadata: false,
+      flattenAnnotations: false,
+    });
+    const highClass = await classifyPdfPage(highQuality.data, 1);
+    assert(
+      highClass.type === 'vector',
+      'TEST 25C: High Quality compression preserves vector text instead of rasterizing the page'
+    );
+
+    const custom = await compressPdfDocument(bytes, {
+      preset: 'custom',
+      quality: 0.55,
+      scale: 0.6,
+      removeMetadata: false,
+      flattenAnnotations: false,
+    });
+    assert(custom.data.byteLength > 0, 'TEST 25D: Custom compression settings produce a valid PDF');
   }
 
   console.log('\n--- SECTION 11: FAULT-TOLERANT PDF REPAIR (REAL CORRUPTION) ---');
