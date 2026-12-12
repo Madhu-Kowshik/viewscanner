@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Plus,
   Trash2,
@@ -17,9 +17,23 @@ export const SplitWorkspace: React.FC = () => {
 
   const [mode, setMode] = useState<'every-page' | 'ranges'>('ranges');
   const [ranges, setRanges] = useState<SplitRange[]>([
-    { id: generateId(), start: 1, end: Math.min(2, currentFile?.pageCount || 2), name: 'Part 1' },
-    { id: generateId(), start: Math.min(3, currentFile?.pageCount || 3), end: currentFile?.pageCount || 5, name: 'Part 2' },
+    { id: generateId(), start: 1, end: 1, name: 'Part 1' },
   ]);
+
+  useEffect(() => {
+    if (!currentFile) return;
+    const total = currentFile.pageCount;
+    if (total <= 1) {
+      setRanges([{ id: generateId(), start: 1, end: 1, name: 'Part 1' }]);
+      return;
+    }
+
+    const midpoint = Math.ceil(total / 2);
+    setRanges([
+      { id: generateId(), start: 1, end: midpoint, name: 'Part 1' },
+      { id: generateId(), start: midpoint + 1, end: total, name: 'Part 2' },
+    ]);
+  }, [currentFile?.id, currentFile?.pageCount]);
 
   if (!currentFile) {
     return (
