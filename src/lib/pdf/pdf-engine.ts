@@ -1096,11 +1096,17 @@ export async function compressPdfDocument(
       doc.setCreator('OmniPDF Workspace');
     }
     const optBytes = await doc.save({ useObjectStreams: true });
-    const reduction = Math.round(((originalSize - optBytes.byteLength) / originalSize) * 100);
+    // Do not make a file larger just to call it compressed. If metadata removal
+    // was requested, keep the sanitized output even when it is slightly larger.
+    const outputBytes =
+      optBytes.byteLength >= originalSize && !config.removeMetadata
+        ? new Uint8Array(srcData.slice(0))
+        : optBytes;
+    const reduction = Math.round(((originalSize - outputBytes.byteLength) / originalSize) * 100);
     return {
-      data: optBytes,
+      data: outputBytes,
       originalSize,
-      newSize: optBytes.byteLength,
+      newSize: outputBytes.byteLength,
       ratio: Math.max(0, reduction),
     };
   }
