@@ -1766,13 +1766,16 @@ export async function runOcrOnImageDataUrl(
 ): Promise<{ text: string; confidence: number }> {
   const worker = await createWorker(language);
 
-  const ret = await worker.recognize(imageDataUrl);
-  await worker.terminate();
-
-  return {
-    text: ret.data.text,
-    confidence: ret.data.confidence,
-  };
+  try {
+    const ret = await worker.recognize(imageDataUrl);
+    return {
+      text: ret.data.text,
+      confidence: ret.data.confidence,
+    };
+  } finally {
+    // Always release the WASM worker, including when recognition fails.
+    await worker.terminate();
+  }
 }
 
 /**
@@ -1850,8 +1853,14 @@ export async function runDetailedOcrOnImageDataUrl(
   language = 'eng'
 ): Promise<OcrDetailedResult> {
   const worker = await createWorker(language);
-  const ret = await worker.recognize(imageDataUrl);
-  await worker.terminate();
+  let ret: Awaited<ReturnType<typeof worker.recognize>>;
+
+  try {
+    ret = await worker.recognize(imageDataUrl);
+  } finally {
+    // Always release the WASM worker, including when recognition fails.
+    await worker.terminate();
+  }
 
   const lines: OcrLineItem[] = [];
 
