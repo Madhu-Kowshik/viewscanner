@@ -1639,24 +1639,31 @@ export async function analyzePdfHealth(srcData: ArrayBuffer | Uint8Array): Promi
 
   const firstPage = doc.getPage(0);
   const { width, height } = firstPage.getSize();
-  const isStandardA4 = Math.abs(width - 595.28) < 10 && Math.abs(height - 841.89) < 10;
+  const rotation = firstPage.getRotation().angle;
+  const effectiveWidth = rotation === 90 || rotation === 270 ? height : width;
+  const effectiveHeight = rotation === 90 || rotation === 270 ? width : height;
+  const isStandardA4 =
+    Math.abs(effectiveWidth - 595.28) < 10 &&
+    Math.abs(effectiveHeight - 841.89) < 10;
 
   // Detect text and blank pages
   let extracted = { fullText: '', pageTexts: [] as { pageNumber: number; text: string }[] };
+  let textExtractionFailed = false;
   try {
     extracted = await extractAllTextFromPdf(srcData);
   } catch {
-    // ignore
+    textExtractionFailed = true;
   }
 
   const charCount = extracted.fullText.length;
-  const isLikelyScanned = charCount < (pageCount * 30); // Very low text-to-page ratio indicates scanned images
+  const isLikelyScanned = !textExtractionFailed && charCount < (pageCount * 30);
 
   let blankPages: number[] = [];
+  let blankDetectionFailed = false;
   try {
     blankPages = await detectBlankPages(srcData);
   } catch {
-    // ignore
+    blankDetectionFailed = true;
   }
 
   const checks: HealthStatusItem[] = [];
@@ -1683,7 +1690,15 @@ export async function analyzePdfHealth(srcData: ArrayBuffer | Uint8Array): Promi
   }
 
   // Scanned vs Searchable text audit
-  if (isLikelyScanned) {
+  if (textExtractionFailed) {
+    checks.push({
+      id: 'searchable',
+      category: 'Accessibility',
+      title: 'Text Extraction Unavailable',
+      description: 'The document text could not be inspected, so searchable/scanned status is unknown.',
+      status: 'warning',
+    });
+  } else if (isLikelyScanned) {
     checks.push({
       id: 'searchable',
       category: 'Accessibility',
@@ -1704,7 +1719,15 @@ export async function analyzePdfHealth(srcData: ArrayBuffer | Uint8Array): Promi
   }
 
   // Blank pages audit
-  if (blankPages.length > 0) {
+  if (blankDetectionFailed) {
+    checks.push({
+      id: 'blank',
+      category: 'Structure',
+      title: 'Blank-Page Scan Unavailable',
+      description: 'Blank-page detection could not complete; no conclusion about blank pages can be made.',
+      status: 'warning',
+    });
+  } else if (blankPages.length > 0) {
     checks.push({
       id: 'blank',
       category: 'Structure',
@@ -1725,7 +1748,7 @@ export async function analyzePdfHealth(srcData: ArrayBuffer | Uint8Array): Promi
   }
 
   // Privacy / Metadata audit
-  const hasMetadata = Boolean(title || author || producer);
+  const hasMetadata = Boolean(title || author || producer || creationDate);
   if (hasMetadata) {
     checks.push({
       id: 'meta',
@@ -1752,11 +1775,15 @@ export async function analyzePdfHealth(srcData: ArrayBuffer | Uint8Array): Promi
   return {
     fileSize,
     pageCount,
-    pdfVersion: 'PDF 1.7 / Modern',
+    pdfVersion: (() => {
+      const header = new TextDecoder('latin1').decode(srcData.slice(0, 16));
+      const match = header.match(/%PDF-(\\d\\.\\d)/);
+      return match ? `PDF ${match[1]}` : 'Unknown';
+    })(),
     isEncrypted: false,
     hasMetadata,
     metadata: { title, author, producer, creationDate },
-    dimensions: { width, height, isStandardA4 },
+    dimensions: { width: effectiveWidth, height: effectiveHeight, isStandardA4 },
     blankPageIndices: blankPages,
     estimatedTextChars: charCount,
     isLikelyScanned,
