@@ -30,9 +30,11 @@ export const OcrWorkspace: React.FC = () => {
   const [copied, setCopied] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const ocrRequestRef = useRef(0);
+  const embeddedExtractionRequestRef = useRef(0);
 
   useEffect(() => {
     ocrRequestRef.current += 1;
+    embeddedExtractionRequestRef.current += 1;
     setExtractedText('');
     setStatusMessage('');
     setIsRecognizing(false);
@@ -51,16 +53,16 @@ export const OcrWorkspace: React.FC = () => {
 
   // Quick instant extract of embedded text
   const handleExtractEmbedded = async () => {
-    const requestId = ++ocrRequestRef.current;
+    const requestId = ++embeddedExtractionRequestRef.current;
     const documentId = currentFile?.id;
     try {
       setStatusMessage('Extracting embedded text streams...');
       const text = await extractAllTextAction();
-      if (requestId !== ocrRequestRef.current || currentFile?.id !== documentId) return;
+      if (requestId !== embeddedExtractionRequestRef.current || currentFile?.id !== documentId) return;
       setExtractedText(text);
       setStatusMessage('');
     } catch (err: any) {
-      if (requestId === ocrRequestRef.current) {
+      if (requestId === embeddedExtractionRequestRef.current) {
         console.error(err);
         setStatusMessage('Failed to extract embedded text');
       }
