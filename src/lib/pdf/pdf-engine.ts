@@ -3686,8 +3686,7 @@ export async function applyPermanentRedactionsWithReport(
     }
   } catch {}
 
-  const isVerified = leaksFound.length === 0;
-
+  // Text extraction alone cannot prove that raster pixels or unreferenced objects were removed.
   return {
     // This implementation applies visual covers and performs best-effort text
     // stream edits, but cannot prove removal of raster pixels or every PDF object.
@@ -3702,7 +3701,7 @@ export async function applyPermanentRedactionsWithReport(
     unsupportedReason:
       'Not safe to certify as permanent: visual overlays and best-effort text-stream edits cannot guarantee removal of raster image pixels, hidden objects, or all text encodings.',
     verificationResult: {
-      verified: isVerified,
+      verified: false,
       leaksFound,
       neighboringTextIntact,
     },
