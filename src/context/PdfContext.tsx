@@ -502,7 +502,12 @@ export const PdfProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (!currentFile) return;
       recordSnapshot();
 
-      const rawBuffer = newData instanceof Uint8Array ? (newData.buffer as ArrayBuffer) : newData;
+      // Respect the exact Uint8Array view. Its backing buffer may contain unrelated
+      // bytes before/after byteOffset and byteLength (for example, a PDF subarray).
+      const rawBuffer =
+        newData instanceof Uint8Array
+          ? newData.slice().buffer
+          : newData;
       const metaPages = await getDocumentPagesMetadata(rawBuffer);
 
       const updatedFile: PdfFileInfo = {
