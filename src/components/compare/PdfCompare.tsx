@@ -84,13 +84,15 @@ export const PdfCompare: React.FC = () => {
     try {
       const buffer = await file.arrayBuffer();
       const meta = await validatePdf(buffer);
+      const pageCount = meta.pageCount || 1;
       setSecondDoc({
         name: file.name,
         size: file.size,
-        pageCount: meta.pageCount || 1,
+        pageCount,
         data: buffer,
       });
-      setPageIndexB(0);
+      setThumbUrlB(null);
+      setPageIndexB(isSynced ? Math.min(pageIndexA, pageCount - 1) : 0);
     } catch (e) {
       console.error('Failed to load second PDF', e);
     }
