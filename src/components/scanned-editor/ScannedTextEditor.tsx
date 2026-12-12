@@ -67,6 +67,7 @@ export const ScannedTextEditor: React.FC = () => {
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const ocrRequestRef = useRef(0);
 
   // Helper to update both current page textBlocks and document-level multi-page store
   const setPageTextBlocks = (newBlocks: EditedTextBlock[] | ((prev: EditedTextBlock[]) => EditedTextBlock[])) => {
@@ -117,15 +118,34 @@ export const ScannedTextEditor: React.FC = () => {
     };
   }, [currentFile, activePageIndex]);
 
+  // Clear page-specific OCR edits when a different source document is loaded.
+  useEffect(() => {
+    ocrRequestRef.current += 1;
+    setActivePageIndex(0);
+    setDocumentEditsByPage({});
+    setTextBlocks([]);
+    setSelectedBlockId(null);
+    setPageDataUrl(null);
+    setImageDims({ width: 0, height: 0 });
+    setAnalysisStatus('');
+  }, [currentFile?.id]);
+
+  // Invalidate OCR work when the user changes document or page.
+  useEffect(() => {
+    ocrRequestRef.current += 1;
+  }, [currentFile?.id, activePageIndex]);
+
   // Run neural OCR on current page image
   const handleDetectText = async () => {
     if (!pageDataUrl) return;
+    const requestId = ++ocrRequestRef.current;
 
     try {
       setIsAnalyzing(true);
       setAnalysisStatus('Running neural OCR & detecting text coordinates...');
 
       const ocrResult = await runDetailedOcrOnImageDataUrl(pageDataUrl, ocrLanguage);
+      if (requestId !== ocrRequestRef.current) return;
 
       const blocks: EditedTextBlock[] = ocrResult.lines.map((line, idx) => {
         // Estimate font size from bounding box height
@@ -149,10 +169,12 @@ export const ScannedTextEditor: React.FC = () => {
       setPageTextBlocks(blocks);
       setAnalysisStatus('');
     } catch (err: any) {
-      console.error('OCR Detection error:', err);
-      setAnalysisStatus(`OCR failed: ${err.message || 'Error detecting text'}`);
+      if (requestId === ocrRequestRef.current) {
+        console.error('OCR Detection error:', err);
+        setAnalysisStatus(`OCR failed: ${err.message || 'Error detecting text'}`);
+      }
     } finally {
-      setIsAnalyzing(false);
+      if (requestId === ocrRequestRef.current) setIsAnalyzing(false);
     }
   };
 
@@ -395,7 +417,7 @@ export const ScannedTextEditor: React.FC = () => {
         `Edit Scanned Document (${allEdits.length} edit${allEdits.length === 1 ? '' : 's'})`
       );
 
-      const blob = new Blob([newPdfBytes as any], { type: 'application/pdf' });
+      const blob = new Blob([newPdfBytes.slice().buffer], { type: 'application/pdf' });
       await downloadBlob(blob, currentFile.name);
       setAnalysisStatus('');
     } catch (err: any) {
