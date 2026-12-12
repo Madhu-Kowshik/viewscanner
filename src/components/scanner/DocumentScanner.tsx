@@ -41,6 +41,7 @@ export const DocumentScanner: React.FC = () => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const nativeCameraInputRef = useRef<HTMLInputElement>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
+  const processingRequestsRef = useRef<Map<string, number>>(new Map());
 
   // Stop camera on unmount
   useEffect(() => {
@@ -137,34 +138,41 @@ export const DocumentScanner: React.FC = () => {
     });
   };
 
-  // Image enhancement filters applied via HTML5 Canvas
-  const applyFilterToPage = (filter: 'none' | 'bw' | 'grayscale' | 'magic-clean', brightness = 0, contrast = 0) => {
-    if (pages.length === 0) return;
+  // Image enhancement and rotation are rendered together so the preview and PDF
+  // always use the same processed image.
+  const applyFilterToPage = (
+    filter: 'none' | 'bw' | 'grayscale' | 'magic-clean',
+    brightness = 0,
+    contrast = 0,
+    rotationOverride?: number
+  ) => {
     const currentPage = pages[activePageIndex];
+    if (!currentPage) return;
+
+    const pageId = currentPage.id;
+    const rotation = ((rotationOverride ?? currentPage.rotation) % 360 + 360) % 360;
+    const requestId = (processingRequestsRef.current.get(pageId) ?? 0) + 1;
+    processingRequestsRef.current.set(pageId, requestId);
 
     const img = new Image();
-    img.src = currentPage.originalDataUrl;
     img.onload = () => {
+      // Ignore an older render if a newer filter/rotation request has started.
+      if (processingRequestsRef.current.get(pageId) !== requestId) return;
+
+      const sideways = rotation === 90 || rotation === 270;
       const canvas = document.createElement('canvas');
-      canvas.width = img.width;
-      canvas.height = img.height;
+      canvas.width = sideways ? img.height : img.width;
+      canvas.height = sideways ? img.width : img.height;
+
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
 
-      // Handle rotation
-      if (currentPage.rotation !== 0) {
-        ctx.save();
-        ctx.translate(canvas.width / 2, canvas.height / 2);
-        ctx.rotate((currentPage.rotation * Math.PI) / 180);
-        ctx.drawImage(img, -img.width / 2, -img.height / 2);
-        ctx.restore();
-      } else {
-        ctx.drawImage(img, 0, 0);
-      }
+      ctx.translate(canvas.width / 2, canvas.height / 2);
+      ctx.rotate((rotation * Math.PI) / 180);
+      ctx.drawImage(img, -img.width / 2, -img.height / 2);
 
       const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
       const data = imgData.data;
-
       const factor = (259 * (contrast + 255)) / (255 * (259 - contrast));
 
       for (let i = 0; i < data.length; i += 4) {
@@ -172,33 +180,26 @@ export const DocumentScanner: React.FC = () => {
         let g = data[i + 1];
         let b = data[i + 2];
 
-        // Apply brightness
         r = Math.min(255, Math.max(0, r + brightness));
         g = Math.min(255, Math.max(0, g + brightness));
         b = Math.min(255, Math.max(0, b + brightness));
 
-        // Apply contrast
         r = Math.min(255, Math.max(0, factor * (r - 128) + 128));
         g = Math.min(255, Math.max(0, factor * (g - 128) + 128));
         b = Math.min(255, Math.max(0, factor * (b - 128) + 128));
 
-        // Filter types
         if (filter === 'grayscale') {
           const gray = 0.299 * r + 0.587 * g + 0.114 * b;
           r = g = b = gray;
         } else if (filter === 'bw') {
           const gray = 0.299 * r + 0.587 * g + 0.114 * b;
-          // High-contrast scan binarization threshold
-          const threshold = 135;
-          const val = gray > threshold ? 255 : 0;
-          r = g = b = val;
+          const value = gray > 135 ? 255 : 0;
+          r = g = b = value;
         } else if (filter === 'magic-clean') {
-          // Document background whitening filter
           const gray = 0.299 * r + 0.587 * g + 0.114 * b;
           if (gray > 180) {
-            r = g = b = 255; // bleach paper background
+            r = g = b = 255;
           } else {
-            // darken text
             r = Math.max(0, r - 30);
             g = Math.max(0, g - 30);
             b = Math.max(0, b - 30);
@@ -214,23 +215,41 @@ export const DocumentScanner: React.FC = () => {
       const enhancedUrl = canvas.toDataURL('image/jpeg', 0.92);
 
       setPages((prev) =>
-        prev.map((p, idx) =>
-          idx === activePageIndex
-            ? { ...p, filter, brightness, contrast, enhancedDataUrl: enhancedUrl }
-            : p
+        prev.map((page) =>
+          page.id === pageId
+            ? {
+                ...page,
+                rotation,
+                filter,
+                brightness,
+                contrast,
+                enhancedDataUrl: enhancedUrl,
+              }
+            : page
         )
       );
     };
+
+    img.onerror = () => {
+      if (processingRequestsRef.current.get(pageId) === requestId) {
+        console.error('Failed to load image for processing.');
+      }
+    };
+
+    img.src = currentPage.originalDataUrl;
   };
 
   const handleRotateCurrent = () => {
-    if (pages.length === 0) return;
     const current = pages[activePageIndex];
-    const newRot = (current.rotation + 90) % 360;
-    setPages((prev) =>
-      prev.map((p, idx) => (idx === activePageIndex ? { ...p, rotation: newRot } : p))
+    if (!current) return;
+
+    const newRotation = (current.rotation + 90) % 360;
+    applyFilterToPage(
+      current.filter,
+      current.brightness,
+      current.contrast,
+      newRotation
     );
-    setTimeout(() => applyFilterToPage(current.filter, current.brightness, current.contrast), 50);
   };
 
   const handleDeleteCurrent = () => {
