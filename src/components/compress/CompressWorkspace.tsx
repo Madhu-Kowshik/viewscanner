@@ -156,7 +156,7 @@ export const CompressWorkspace: React.FC = () => {
           </div>
           <h3 className="font-bold text-slate-900 dark:text-white text-base">Smallest Size</h3>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
-            Downscales images to 96 DPI with 50% JPEG quality. Best for email limits, portal uploads, and mobile sharing.
+            Rasterizes each page at 54 DPI with 55% JPEG quality. This can remove selectable text, links, and interactive form fields.
           </p>
           <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-xs font-medium text-slate-600 dark:text-slate-400">
             <span>Estimated Savings</span>
@@ -184,7 +184,7 @@ export const CompressWorkspace: React.FC = () => {
           </div>
           <h3 className="font-bold text-slate-900 dark:text-white text-base">Optimal Compression</h3>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
-            Resamples heavy raster images to 144 DPI with 72% quality while keeping text vectors pin-sharp and crystal clear.
+            Rasterizes each page at 72 DPI with 75% JPEG quality. This can remove selectable text, links, and interactive form fields.
           </p>
           <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-xs font-medium text-slate-600 dark:text-slate-400">
             <span>Estimated Savings</span>
@@ -209,7 +209,7 @@ export const CompressWorkspace: React.FC = () => {
           </div>
           <h3 className="font-bold text-slate-900 dark:text-white text-base">High Quality</h3>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
-            Removes unreferenced dictionary items, dead objects, and compresses PDF streams without loss of image clarity.
+            Uses structural PDF compression without rasterizing pages, preserving selectable text and original image resolution.
           </p>
           <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-xs font-medium text-slate-600 dark:text-slate-400">
             <span>Estimated Savings</span>
@@ -266,7 +266,7 @@ export const CompressWorkspace: React.FC = () => {
               }}
               className="w-full accent-brand-600 cursor-pointer h-1.5 bg-slate-200 dark:bg-slate-700 rounded-lg"
             />
-            <p className="text-[11px] text-slate-400">Reduces dimension of embedded photographic images before repacking.</p>
+            <p className="text-[11px] text-slate-400">Rasterizes pages at this fraction of 72-DPI scale; lower values reduce file size but can reduce text and image clarity.</p>
           </div>
         </div>
 
