@@ -214,7 +214,7 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
     setIsDrawingAnn(false);
     setAnnStartPos(null);
     setStatusMessage('Ready');
-  }, [currentFile?.id]);
+  }, [currentFile?.id, currentFile?.lastModified]);
 
   useEffect(() => {
     setCurrentPageIndex((index) => Math.min(index, Math.max(0, totalPages - 1)));
