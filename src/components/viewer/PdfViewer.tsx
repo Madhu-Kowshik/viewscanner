@@ -43,6 +43,7 @@ export const PdfViewer: React.FC = () => {
   const searchRequestRef = useRef(0);
 
   const totalPages = currentFile?.pageCount || pages.length || 1;
+  const activePageItem = pages[currentPage - 1];
 
   // Render off-screen first so an older, slower request cannot paint over a newer page.
   useEffect(() => {
@@ -57,10 +58,10 @@ export const PdfViewer: React.FC = () => {
       try {
         await renderPageToCanvas(
           currentFile.data,
-          currentPage,
+          (activePageItem?.originalIndex ?? currentPage - 1) + 1,
           renderCanvas,
           scale,
-          viewRotation
+          (viewRotation + (activePageItem?.rotation ?? 0)) % 360
         );
 
         if (!active) return;
@@ -86,7 +87,7 @@ export const PdfViewer: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [currentFile, currentPage, scale, viewRotation, retryCount]);
+  }, [currentFile, currentPage, activePageItem?.originalIndex, activePageItem?.rotation, scale, viewRotation, retryCount]);
 
   // Reset navigation/search when a different document is loaded, and clamp
   // the current page when the active document's page count changes.
@@ -173,15 +174,25 @@ export const PdfViewer: React.FC = () => {
       const foundPages: number[] = [];
       const q = searchQuery.toLowerCase();
 
-      for (let pNum = 1; pNum <= pdfDoc.numPages; pNum++) {
+      const displayPages = pages.length > 0
+        ? pages.map((page, index) => ({
+            displayPage: index + 1,
+            sourcePage: page.originalIndex + 1,
+          }))
+        : Array.from({ length: pdfDoc.numPages }, (_, index) => ({
+            displayPage: index + 1,
+            sourcePage: index + 1,
+          }));
+
+      for (const pageRef of displayPages) {
         if (requestId !== searchRequestRef.current) return;
-        const page = await pdfDoc.getPage(pNum);
+        const page = await pdfDoc.getPage(pageRef.sourcePage);
         const textContent = await page.getTextContent();
         const pageText = textContent.items
           .map((item: any) => item.str || '')
           .join(' ')
           .toLowerCase();
-        if (pageText.includes(q)) foundPages.push(pNum);
+        if (pageText.includes(q)) foundPages.push(pageRef.displayPage);
         page.cleanup();
       }
 
