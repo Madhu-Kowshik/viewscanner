@@ -1075,7 +1075,7 @@ export async function compressPdfDocument(
   const originalSize = srcData.byteLength;
 
   // 1. Structural Lossless Vector Stream Compression
-  if (config.preset === ('structural' as any) || (config as any).mode === 'lossless-structural') {
+  if (config.preset === 'high' || config.preset === ('structural' as any) || (config as any).mode === 'lossless-structural') {
     const doc = await PDFDocument.load(srcData, { ignoreEncryption: true });
     if (config.removeMetadata) {
       doc.setTitle('');
@@ -1118,8 +1118,16 @@ export async function compressPdfDocument(
   const ctx = canvas.getContext('2d', { alpha: false });
   if (!ctx) throw new Error('Canvas 2D unavailable');
 
-  const scale = config.preset === 'small' ? 0.75 : config.preset === 'balanced' ? 1.0 : 1.25;
-  const jpegQuality = config.preset === 'small' ? 0.55 : config.preset === 'balanced' ? 0.75 : 0.88;
+  const scale = config.preset === 'small'
+    ? 0.75
+    : config.preset === 'balanced'
+      ? 1.0
+      : Math.max(0.5, Math.min(1.0, config.scale));
+  const jpegQuality = config.preset === 'small'
+    ? 0.55
+    : config.preset === 'balanced'
+      ? 0.75
+      : Math.max(0.3, Math.min(0.95, config.quality));
 
   for (let i = 1; i <= total; i++) {
     onProgress?.(i, total);
