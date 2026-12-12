@@ -396,25 +396,30 @@ export const PdfProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
         // Run health check in background
         setTimeout(async () => {
+          if (requestId !== loadRequestIdRef.current) return;
           try {
             const report = await engineAnalyzeHealth(buffer);
-            setHealthReport(report);
+            if (requestId === loadRequestIdRef.current) {
+              setHealthReport(report);
+            }
           } catch {
-            // ignore
+            // ignore background health-check failures
           }
         }, 300);
 
         // Asynchronously render thumbnails
         setTimeout(async () => {
           for (let i = 0; i < newPageItems.length; i++) {
+            if (requestId !== loadRequestIdRef.current) return;
             try {
               const item = newPageItems[i];
               const thumbUrl = await renderPageThumbnail(buffer, item.originalIndex + 1, 240);
+              if (requestId !== loadRequestIdRef.current) return;
               setPages((prev) =>
                 prev.map((p) => (p.id === item.id ? { ...p, thumbnailUrl: thumbUrl } : p))
               );
             } catch {
-              // ignore
+              // A thumbnail failure should not block the remaining document.
             }
           }
         }, 50);
