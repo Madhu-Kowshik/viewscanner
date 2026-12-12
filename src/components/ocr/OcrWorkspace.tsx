@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ScanText,
   FileText,
@@ -15,7 +15,7 @@ import {
 import { usePdf } from '../../context/PdfContext';
 import { Button } from '../ui/Button';
 import { FileDropzone } from '../common/FileDropzone';
-import { renderPageAtScale, runOcrOnImageDataUrl } from '../../lib/pdf/pdf-engine';
+import { renderPageToCanvas, runOcrOnImageDataUrl } from '../../lib/pdf/pdf-engine';
 import { downloadBlob } from '../../lib/utils';
 
 export const OcrWorkspace: React.FC = () => {
@@ -29,6 +29,16 @@ export const OcrWorkspace: React.FC = () => {
   const [statusMessage, setStatusMessage] = useState('');
   const [copied, setCopied] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
+  const ocrRequestRef = useRef(0);
+
+  useEffect(() => {
+    ocrRequestRef.current += 1;
+    setExtractedText('');
+    setStatusMessage('');
+    setIsRecognizing(false);
+    setOcrProgress(0);
+    setCopied(false);
+  }, [currentFile?.id, currentFile?.lastModified]);
 
   const languages = [
     { code: 'eng', name: 'English' },
@@ -54,7 +64,9 @@ export const OcrWorkspace: React.FC = () => {
 
   // Optical Character Recognition (OCR) on rendered pages
   const handleRunOcr = async () => {
-    if (!currentFile) return;
+    if (!currentFile || pages.length === 0) return;
+    const requestId = ++ocrRequestRef.current;
+    const documentId = currentFile.id;
 
     setIsRecognizing(true);
     setOcrProgress(5);
@@ -65,29 +77,53 @@ export const OcrWorkspace: React.FC = () => {
       let combinedOcrText = '';
 
       for (let i = 0; i < pageIndices.length; i++) {
+        if (requestId !== ocrRequestRef.current) return;
         const pageIdx = pageIndices[i];
+        const pageItem = pages[pageIdx];
+        if (!pageItem) continue;
         const pageNum = pageIdx + 1;
         setStatusMessage(`Rendering high-res page ${pageNum} of ${pageIndices.length}...`);
         setOcrProgress(Math.round(((i + 0.2) / pageIndices.length) * 100));
 
-        // Render page at 2.0x scale (144-150 DPI) for optimal OCR accuracy
-        const { dataUrl: thumbUrl } = await renderPageAtScale(currentFile.data, pageNum, 2.0, { format: 'image/png' });
+        // Follow the organizer's source-page mapping and rotation.
+        const canvas = document.createElement('canvas');
+        let thumbUrl: string;
+        try {
+          await renderPageToCanvas(
+            currentFile.data,
+            pageItem.originalIndex + 1,
+            canvas,
+            2.0,
+            pageItem.rotation
+          );
+          thumbUrl = canvas.toDataURL('image/png');
+        } finally {
+          canvas.width = 0;
+          canvas.height = 0;
+        }
 
+        if (requestId !== ocrRequestRef.current) return;
         setStatusMessage(`Recognizing optical text on page ${pageNum}...`);
         const pageText = await runOcrOnImageDataUrl(thumbUrl, ocrLanguage);
+        if (requestId !== ocrRequestRef.current) return;
 
         combinedOcrText += `\n--- PAGE ${pageNum} ---\n\n${pageText}\n`;
         setOcrProgress(Math.round(((i + 1) / pageIndices.length) * 100));
       }
 
+      if (requestId !== ocrRequestRef.current || currentFile?.id !== documentId) return;
       setExtractedText(combinedOcrText.trim());
       setStatusMessage('');
     } catch (err: any) {
-      console.error('OCR failed', err);
-      setStatusMessage(`OCR Error: ${err.message || 'Recognition failed'}`);
+      if (requestId === ocrRequestRef.current) {
+        console.error('OCR failed', err);
+        setStatusMessage(`OCR Error: ${err.message || 'Recognition failed'}`);
+      }
     } finally {
-      setIsRecognizing(false);
-      setOcrProgress(0);
+      if (requestId === ocrRequestRef.current) {
+        setIsRecognizing(false);
+        setOcrProgress(0);
+      }
     }
   };
 
