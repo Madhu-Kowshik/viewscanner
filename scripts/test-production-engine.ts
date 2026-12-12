@@ -395,7 +395,7 @@ async function run() {
     );
   }
 
-  console.log('\n--- SECTION 3: TRUE PERMANENT REDACTION (PRODUCTION ENGINE) ---');
+  console.log('\n--- SECTION 3: REDACTION SAFETY GUARD (PRODUCTION ENGINE) ---');
 
   // TEST 10: Permanent Redaction Purges Text From Content Stream
   {
@@ -409,7 +409,7 @@ async function run() {
     const initialText = (await (await initialPdfjs.getPage(1)).getTextContent()).items.map((i: any) => i.str).join(' ');
     assert(initialText.includes('SECRET12345'), 'Base document contains SECRET12345 before redaction');
 
-    // Apply TRUE permanent redaction using production engine
+    // The current implementation is best-effort only and must fail closed.
     const redactions: RedactionItem[] = [
       {
         pageNumber: 1,
@@ -418,14 +418,18 @@ async function run() {
       },
     ];
 
-    const redactedBytes = await applyPermanentRedactionsToPdf(initialBytes, redactions);
+    let refusedUnsafeRedaction = false;
+    try {
+      await applyPermanentRedactionsToPdf(initialBytes, redactions);
+    } catch (error) {
+      refusedUnsafeRedaction =
+        error instanceof Error && error.message.toLowerCase().includes('permanent');
+    }
 
-    // Reopen exported PDF and verify SECRET12345 is 100% GONE
-    const verifyPdfjs = await pdfjs.getDocument({ data: redactedBytes }).promise;
-    const extractedText = (await (await verifyPdfjs.getPage(1)).getTextContent()).items.map((i: any) => i.str).join(' ');
-
-    assert(!extractedText.includes('SECRET12345'), 'TEST 10A: SECRET12345 is 100% PURGED from exported content stream (cannot be extracted)');
-    assert(!new TextDecoder().decode(redactedBytes).includes('SECRET12345'), 'TEST 10B: Raw byte stream verification: literal SECRET12345 does not exist');
+    assert(
+      refusedUnsafeRedaction,
+      'TEST 10: Raw redaction export refuses to certify best-effort overlays as permanent'
+    );
   }
 
   console.log('\n--- SECTION 4: REAL PDF ENCRYPTION & SECURITY (PRODUCTION ENGINE) ---');
@@ -816,7 +820,7 @@ async function run() {
       },
     ]);
 
-    assert(report.success, 'TEST 31A: applyPermanentRedactionsWithReport executed successfully');
+    assert(!report.success && !report.verificationResult.verified, 'TEST 31A: Best-effort redaction is never certified as permanent');
 
     // Verify reopen with PDF.js
     const task = pdfjs.getDocument({ data: new Uint8Array(report.pdfBytes) });
