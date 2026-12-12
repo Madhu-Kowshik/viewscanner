@@ -9,6 +9,7 @@ export interface SignaturePadProps {
 
 export const SignaturePad: React.FC<SignaturePadProps> = ({ onSave, color = '#0f172a' }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const initializedRef = useRef(false);
   const [isDrawing, setIsDrawing] = useState(false);
   const [hasDrawn, setHasDrawn] = useState(false);
   const [strokeColor, setStrokeColor] = useState(color);
@@ -16,19 +17,33 @@ export const SignaturePad: React.FC<SignaturePadProps> = ({ onSave, color = '#0f
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
+    const previousImage = initializedRef.current ? canvas.toDataURL('image/png') : null;
+
+    // Resizing a canvas clears it, so preserve existing strokes when the user
+    // changes pen colour.
+    const dpr = window.devicePixelRatio || 1;
+    const rect = canvas.getBoundingClientRect();
+    canvas.width = Math.max(1, Math.round(rect.width * dpr));
+    canvas.height = Math.max(1, Math.round(rect.height * dpr));
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    // Handle high DPI
-    const dpr = window.devicePixelRatio || 1;
-    const rect = canvas.getBoundingClientRect();
-    canvas.width = rect.width * dpr;
-    canvas.height = rect.height * dpr;
     ctx.scale(dpr, dpr);
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.strokeStyle = strokeColor;
     ctx.lineWidth = 2.5;
+
+    if (previousImage) {
+      const image = new Image();
+      image.onload = () => {
+        if (canvasRef.current === canvas) {
+          ctx.drawImage(image, 0, 0, rect.width, rect.height);
+        }
+      };
+      image.src = previousImage;
+    }
+    initializedRef.current = true;
   }, [strokeColor]);
 
   const startDrawing = (e: React.MouseEvent<HTMLCanvasElement> | React.TouchEvent<HTMLCanvasElement>) => {
