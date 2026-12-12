@@ -97,7 +97,7 @@ export const PdfViewer: React.FC = () => {
     setMatchIdx(0);
     setSearchQuery('');
     setIsSearching(false);
-  }, [currentFile?.id]);
+  }, [currentFile?.id, currentFile?.lastModified]);
 
   useEffect(() => {
     setCurrentPage((page) => Math.min(Math.max(1, page), totalPages));
