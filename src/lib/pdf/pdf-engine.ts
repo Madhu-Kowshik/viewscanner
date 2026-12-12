@@ -1405,43 +1405,64 @@ export async function convertImagesToPdf(
   images: { dataUrl: string; name: string }[],
   options?: { pageSize?: 'a4' | 'letter' | 'fit'; margin?: number }
 ): Promise<Uint8Array> {
+  if (images.length === 0) {
+    throw new Error('Add at least one image before creating a PDF.');
+  }
+
   const doc = await PDFDocument.create();
   const pageSize = options?.pageSize || 'a4';
   const margin = typeof options?.margin === 'number' ? options.margin : 20;
 
   // Standard dimensions in points
   const dims = pageSize === 'letter' ? [612, 792] : [595.28, 841.89];
+  if (
+    pageSize !== 'fit' &&
+    (!Number.isFinite(margin) || margin < 0 || margin * 2 >= Math.min(dims[0], dims[1]))
+  ) {
+    throw new Error('Page margin must be non-negative and smaller than half the page size.');
+  }
 
   for (const img of images) {
+    if (!img.dataUrl || !img.dataUrl.startsWith('data:image/')) {
+      throw new Error(`Invalid image data for ${img.name || 'uploaded image'}.`);
+    }
+
     let dataUrl = img.dataUrl;
     if (
       !dataUrl.startsWith('data:image/png') &&
       !dataUrl.startsWith('data:image/jpeg') &&
       !dataUrl.startsWith('data:image/jpg')
     ) {
-      // Re-encode unsupported formats (WEBP, BMP, etc.) via canvas to clean JPEG
-      dataUrl = await new Promise<string>((resolve) => {
+      // Re-encode unsupported formats (WEBP, BMP, etc.) via canvas to clean JPEG.
+      dataUrl = await new Promise<string>((resolve, reject) => {
         const image = new Image();
         image.onload = () => {
-          const c = document.createElement('canvas');
-          c.width = image.naturalWidth || image.width;
-          c.height = image.naturalHeight || image.height;
-          const ctx = c.getContext('2d');
-          if (ctx) {
-            ctx.fillStyle = '#ffffff';
-            ctx.fillRect(0, 0, c.width, c.height);
-            ctx.drawImage(image, 0, 0);
-            resolve(c.toDataURL('image/jpeg', 0.95));
-          } else {
-            resolve(dataUrl);
+          const canvas = document.createElement('canvas');
+          canvas.width = image.naturalWidth || image.width;
+          canvas.height = image.naturalHeight || image.height;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            reject(new Error(`Could not prepare ${img.name || 'uploaded image'} for PDF conversion.`));
+            return;
+          }
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(image, 0, 0);
+          try {
+            resolve(canvas.toDataURL('image/jpeg', 0.95));
+          } catch {
+            reject(new Error(`Could not encode ${img.name || 'uploaded image'}.`));
+          } finally {
+            canvas.width = 0;
+            canvas.height = 0;
           }
         };
-        image.onerror = () => resolve(dataUrl);
+        image.onerror = () => reject(new Error(`Could not decode ${img.name || 'uploaded image'}.`));
         image.src = dataUrl;
       });
     }
 
-    const isPng = dataUrl.includes('image/png');
+    const isPng = dataUrl.startsWith('data:image/png');
     const embedded = isPng ? await doc.embedPng(dataUrl) : await doc.embedJpg(dataUrl);
 
     if (pageSize === 'fit') {
