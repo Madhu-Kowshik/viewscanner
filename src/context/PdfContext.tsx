@@ -199,6 +199,8 @@ export const PdfProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   } | null>(null);
   const savedSessionDataRef = useRef<ArrayBuffer | null>(null);
   const loadRequestIdRef = useRef(0);
+  const activeDocumentIdRef = useRef<string | null>(null);
+  const documentUpdateRequestRef = useRef(0);
 
   // Check IndexedDB for previous autosaved session
   useEffect(() => {
@@ -358,6 +360,7 @@ export const PdfProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           aspectRatio: meta.aspectRatio,
         }));
 
+        activeDocumentIdRef.current = fileInfo.id;
         setCurrentFile(fileInfo);
         setUndoStack([]);
         setRedoStack([]);
@@ -488,6 +491,8 @@ export const PdfProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const clearCurrentFile = useCallback(() => {
     loadRequestIdRef.current += 1;
+    activeDocumentIdRef.current = null;
+    documentUpdateRequestRef.current += 1;
     setCurrentFile(null);
     setPages([]);
     setSelectedPageIds(new Set());
@@ -507,6 +512,8 @@ export const PdfProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const updateActiveDocument = useCallback(
     async (newData: Uint8Array | ArrayBuffer, operationName: string) => {
       if (!currentFile) return;
+      const expectedDocumentId = currentFile.id;
+      const requestId = ++documentUpdateRequestRef.current;
       recordSnapshot();
 
       // Respect the exact Uint8Array view. Its backing buffer may contain unrelated
@@ -516,6 +523,15 @@ export const PdfProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ? newData.slice().buffer
           : newData;
       const metaPages = await getDocumentPagesMetadata(rawBuffer);
+
+      // Do not let an older async operation replace a document opened afterwards,
+      // or overwrite a more recently completed document update.
+      if (
+        activeDocumentIdRef.current !== expectedDocumentId ||
+        requestId !== documentUpdateRequestRef.current
+      ) {
+        return;
+      }
 
       const updatedFile: PdfFileInfo = {
         ...currentFile,
