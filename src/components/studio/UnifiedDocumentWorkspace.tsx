@@ -1648,7 +1648,7 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
                     { id: 'highlight', label: 'Highlighter', icon: Highlighter },
                     { id: 'shape-rect', label: 'Rectangle', icon: Square },
                     { id: 'whiteout', label: 'Whiteout', icon: Eraser },
-                    { id: 'redaction', label: 'Permanent Blackout', icon: ShieldAlert },
+                    { id: 'redaction', label: 'Blackout (visual only)', icon: ShieldAlert },
                   ].map((t) => {
                     const Icon = t.icon;
                     const isActive = annTool === t.id;
