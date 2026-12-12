@@ -55,6 +55,7 @@ export const OcrWorkspace: React.FC = () => {
   const handleExtractEmbedded = async () => {
     const requestId = ++embeddedExtractionRequestRef.current;
     const documentId = currentFile?.id;
+    setIsRecognizing(true);
     try {
       setStatusMessage('Extracting embedded text streams...');
       const text = await extractAllTextAction();
@@ -66,6 +67,8 @@ export const OcrWorkspace: React.FC = () => {
         console.error(err);
         setStatusMessage('Failed to extract embedded text');
       }
+    } finally {
+      if (requestId === embeddedExtractionRequestRef.current) setIsRecognizing(false);
     }
   };
 
@@ -261,6 +264,7 @@ export const OcrWorkspace: React.FC = () => {
           <div className="flex gap-2">
             <button
               onClick={() => setTargetScope('all')}
+              disabled={isRecognizing}
               className={`flex-1 py-2 px-3 rounded-xl border text-xs font-medium transition-all ${
                 targetScope === 'all'
                   ? 'border-brand-600 bg-brand-50 text-brand-700 dark:bg-brand-950/60 dark:text-brand-300 font-semibold'
@@ -271,6 +275,7 @@ export const OcrWorkspace: React.FC = () => {
             </button>
             <button
               onClick={() => setTargetScope('first')}
+              disabled={isRecognizing}
               className={`flex-1 py-2 px-3 rounded-xl border text-xs font-medium transition-all ${
                 targetScope === 'first'
                   ? 'border-brand-600 bg-brand-50 text-brand-700 dark:bg-brand-950/60 dark:text-brand-300 font-semibold'
