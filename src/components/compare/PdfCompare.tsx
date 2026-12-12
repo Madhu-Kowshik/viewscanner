@@ -35,6 +35,15 @@ export const PdfCompare: React.FC = () => {
   const [thumbUrlB, setThumbUrlB] = useState<string | null>(null);
   const [loadingThumbs, setLoadingThumbs] = useState(false);
 
+  useEffect(() => {
+    setPageIndexA(0);
+    setThumbUrlA(null);
+  }, [currentFile?.id]);
+
+  useEffect(() => {
+    setPageIndexA((index) => Math.min(index, Math.max(0, pages.length - 1)));
+  }, [pages.length]);
+
   // Load thumb for Doc A
   useEffect(() => {
     if (!currentFile) return;
