@@ -907,12 +907,18 @@ async function run() {
     const wrongResult = await unlockPasswordProtectedPdf(encryptedBytes.buffer as ArrayBuffer, 'WrongPassword!');
     assert(!wrongResult.success, 'TEST 34A: Incorrect password rejected with failure status');
 
-    // Test correct password unlock
+    // In Node there is no browser canvas for visual reconstruction. The
+    // unlock helper must refuse rather than fabricate a blank PDF.
     const unlockResult = await unlockPasswordProtectedPdf(encryptedBytes.buffer as ArrayBuffer, password);
-    assert(unlockResult.success, 'TEST 34B: Correct password accepted');
-    assert(unlockResult.pageCount === 1, 'TEST 34C: Unlocked document page count matches original');
-    assert(unlockResult.dimensions && unlockResult.dimensions.length === 1, 'TEST 34D: Page dimensions preserved');
-    assert(unlockResult.method === 'raster-reconstruction' || unlockResult.method === 'lossless', 'TEST 34E: Unlock method explicitly and honestly reported');
+    assert(
+      !unlockResult.success && !unlockResult.unlockedData,
+      'TEST 34B: Correct password does not produce a fake blank-page unlock outside the browser'
+    );
+
+    // Independently verify that the encrypted source really is readable with
+    // the correct password; browser reconstruction is covered by browser tests.
+    const opened = await pdfjs.getDocument({ data: encryptedBytes, password }).promise;
+    assert(opened.numPages === 1, 'TEST 34C: Encrypted source opens with the correct password');
   }
 
   console.log('\n--- SECTION 17: VECTOR VS SCANNED/HYBRID PDF CLASSIFICATION & EDITING (7 -> 8 BUG REPAIR) ---');
