@@ -636,18 +636,19 @@ export const PdfProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [recordSnapshot]);
 
   const movePage = useCallback((index: number, direction: 'left' | 'right') => {
+    if (!Number.isInteger(index) || index < 0 || index >= pages.length) return;
+    const targetIndex = direction === 'left' ? index - 1 : index + 1;
+    if (targetIndex < 0 || targetIndex >= pages.length) return;
+
     recordSnapshot();
     setPages((prev) => {
-      const targetIndex = direction === 'left' ? index - 1 : index + 1;
-      if (targetIndex < 0 || targetIndex >= prev.length) return prev;
-
+      if (index >= prev.length || targetIndex >= prev.length) return prev;
       const updated = [...prev];
       const [moved] = updated.splice(index, 1);
       updated.splice(targetIndex, 0, moved);
-
       return updated.map((p, idx) => ({ ...p, displayNumber: idx + 1 }));
     });
-  }, [recordSnapshot]);
+  }, [pages.length, recordSnapshot]);
 
   const rotatePage = useCallback((id: string, deg = 90) => {
     recordSnapshot();
@@ -1281,7 +1282,9 @@ export const PdfProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const moveMergeFile = useCallback((index: number, direction: 'up' | 'down') => {
+    if (!Number.isInteger(index) || index < 0) return;
     setMergeFiles((prev) => {
+      if (index >= prev.length) return prev;
       const targetIndex = direction === 'up' ? index - 1 : index + 1;
       if (targetIndex < 0 || targetIndex >= prev.length) return prev;
       const updated = [...prev];
