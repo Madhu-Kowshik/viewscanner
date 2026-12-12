@@ -44,6 +44,7 @@ export const ConvertWorkspace: React.FC = () => {
 
   // Images to PDF State
   const [uploadedImages, setUploadedImages] = useState<{ id: string; name: string; dataUrl: string }[]>([]);
+  const [imageUploadError, setImageUploadError] = useState<string | null>(null);
   const [pageSize, setPageSize] = useState<'a4' | 'letter' | 'fit'>('a4');
   const [pageMargin, setPageMargin] = useState<number>(20);
 
@@ -65,26 +66,44 @@ export const ConvertWorkspace: React.FC = () => {
   };
 
   // Handle Image Upload for Image-to-PDF
-  const handleImageFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files) return;
+  const handleImageFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
 
-    Array.from(files).forEach((file) => {
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        if (event.target?.result) {
-          setUploadedImages((prev) => [
-            ...prev,
-            {
-              id: Math.random().toString(36).substring(2, 9),
-              name: file.name,
-              dataUrl: event.target?.result as string,
-            },
-          ]);
-        }
-      };
-      reader.readAsDataURL(file);
-    });
+    setImageUploadError(null);
+    try {
+      // Promise.all preserves the user's selection order even when file reads
+      // finish at different times.
+      const newImages = await Promise.all(
+        files.map((file) => new Promise<{ id: string; name: string; dataUrl: string }>((resolve, reject) => {
+          if (!file.type.startsWith('image/')) {
+            reject(new Error(`${file.name} is not a supported image file.`));
+            return;
+          }
+
+          const reader = new FileReader();
+          reader.onload = () => {
+            if (typeof reader.result === 'string') {
+              resolve({
+                id: Math.random().toString(36).substring(2, 9),
+                name: file.name,
+                dataUrl: reader.result,
+              });
+            } else {
+              reject(new Error(`Could not read ${file.name}.`));
+            }
+          };
+          reader.onerror = () => reject(new Error(`Could not read ${file.name}.`));
+          reader.readAsDataURL(file);
+        }))
+      );
+
+      setUploadedImages((prev) => [...prev, ...newImages]);
+    } catch (err) {
+      setImageUploadError(err instanceof Error ? err.message : 'Image upload failed.');
+    } finally {
+      e.target.value = '';
+    }
   };
 
   const handleRemoveUploadedImage = (id: string) => {
@@ -282,6 +301,10 @@ export const ConvertWorkspace: React.FC = () => {
               </Button>
             </div>
           </div>
+
+          {imageUploadError && (
+            <p role="alert" className="text-xs text-red-600 dark:text-red-400">{imageUploadError}</p>
+          )}
 
           {/* Config options */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
