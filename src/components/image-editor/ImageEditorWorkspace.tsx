@@ -743,14 +743,24 @@ export const ImageEditorWorkspace: React.FC = () => {
                   </label>
                   <div className="grid grid-cols-2 gap-2 mt-1.5">
                     <button
-                      onClick={() => setRotation((r) => (r - 90 + 360) % 360)}
+                      onClick={() => {
+                        setRotation((r) => (r - 90 + 360) % 360);
+                        setTextEdits([]);
+                        setDetectedTextBlocks([]);
+                        setSelectedBlockId(null);
+                      }}
                       className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs flex items-center justify-center gap-1.5 hover:bg-slate-50"
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
                       <span>-90° Left</span>
                     </button>
                     <button
-                      onClick={() => setRotation((r) => (r + 90) % 360)}
+                      onClick={() => {
+                        setRotation((r) => (r + 90) % 360);
+                        setTextEdits([]);
+                        setDetectedTextBlocks([]);
+                        setSelectedBlockId(null);
+                      }}
                       className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs flex items-center justify-center gap-1.5 hover:bg-slate-50"
                     >
                       <RotateCw className="w-3.5 h-3.5" />
@@ -766,7 +776,12 @@ export const ImageEditorWorkspace: React.FC = () => {
                   </label>
                   <div className="grid grid-cols-2 gap-2 mt-1.5">
                     <button
-                      onClick={() => setFlipH((f) => !f)}
+                      onClick={() => {
+                        setFlipH((f) => !f);
+                        setTextEdits([]);
+                        setDetectedTextBlocks([]);
+                        setSelectedBlockId(null);
+                      }}
                       className={`p-2.5 rounded-xl border text-xs flex items-center justify-center gap-1.5 transition-all ${
                         flipH
                           ? 'bg-brand-50 border-brand-500 text-brand-700 font-bold'
@@ -777,7 +792,12 @@ export const ImageEditorWorkspace: React.FC = () => {
                       <span>Flip Horizontal</span>
                     </button>
                     <button
-                      onClick={() => setFlipV((f) => !f)}
+                      onClick={() => {
+                        setFlipV((f) => !f);
+                        setTextEdits([]);
+                        setDetectedTextBlocks([]);
+                        setSelectedBlockId(null);
+                      }}
                       className={`p-2.5 rounded-xl border text-xs flex items-center justify-center gap-1.5 transition-all ${
                         flipV
                           ? 'bg-brand-50 border-brand-500 text-brand-700 font-bold'
