@@ -256,8 +256,19 @@ export const PdfProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setUndoStack((prev) => prev.slice(0, -1));
     setRedoStack((prev) => [...prev, { file: { ...currentFile }, pages: [...pages] }]);
 
+    documentUpdateRequestRef.current += 1;
+    activeDocumentIdRef.current = previous.file.id;
     setCurrentFile(previous.file);
     setPages(previous.pages);
+    setSelectedPageIds(new Set());
+    setSavedSession(null);
+    void saveSessionDocument(
+      previous.file.name,
+      previous.file.size,
+      previous.file.pageCount,
+      previous.file.data,
+      'Undo'
+    );
   }, [undoStack, currentFile, pages]);
 
   const redo = useCallback(() => {
@@ -266,8 +277,19 @@ export const PdfProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setRedoStack((prev) => prev.slice(0, -1));
     setUndoStack((prev) => [...prev, { file: { ...currentFile }, pages: [...pages] }]);
 
+    documentUpdateRequestRef.current += 1;
+    activeDocumentIdRef.current = next.file.id;
     setCurrentFile(next.file);
     setPages(next.pages);
+    setSelectedPageIds(new Set());
+    setSavedSession(null);
+    void saveSessionDocument(
+      next.file.name,
+      next.file.size,
+      next.file.pageCount,
+      next.file.data,
+      'Redo'
+    );
   }, [redoStack, currentFile, pages]);
 
   const loadFile = useCallback(
@@ -1522,6 +1544,13 @@ export const PdfProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       try {
         const idSet = new Set(targetIds);
         const selectedItems = pages.filter((p) => idSet.has(p.id));
+        if (selectedItems.length === 0) {
+          setProcessing({
+            status: 'error',
+            message: 'The selected pages are no longer available. Select pages again and retry.',
+          });
+          return;
+        }
 
         const pageConfigs = selectedItems.map((p) => ({
           originalIndex: p.originalIndex,
