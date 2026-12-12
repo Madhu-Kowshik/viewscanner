@@ -27,7 +27,6 @@ export const ProtectWorkspace: React.FC = () => {
   const [userPassword, setUserPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [ownerPassword, setOwnerPassword] = useState('');
-  const [algo, setAlgo] = useState<'AES-256' | 'RC4'>('AES-256');
   const [isEncrypting, setIsEncrypting] = useState(false);
   const [securityStatus, setSecurityStatus] = useState<{ type: 'idle' | 'success' | 'error'; message: string }>({
     type: 'idle',
@@ -47,10 +46,12 @@ export const ProtectWorkspace: React.FC = () => {
 
   useEffect(() => {
     if (!currentFile) return;
+    let active = true;
 
     const readMeta = async () => {
       try {
         const doc = await PDFDocument.load(currentFile.data, { ignoreEncryption: true });
+        if (!active) return;
         setTitle(doc.getTitle() || '');
         setAuthor(doc.getAuthor() || '');
         setSubject(doc.getSubject() || '');
@@ -60,11 +61,14 @@ export const ProtectWorkspace: React.FC = () => {
         setCreationDate(doc.getCreationDate() ? doc.getCreationDate()!.toLocaleString() : '');
         setModificationDate(doc.getModificationDate() ? doc.getModificationDate()!.toLocaleString() : '');
       } catch (e) {
-        console.error('Failed reading metadata', e);
+        if (active) console.error('Failed reading metadata', e);
       }
     };
 
-    readMeta();
+    void readMeta();
+    return () => {
+      active = false;
+    };
   }, [currentFile]);
 
   const handleSaveMetadata = async () => {
@@ -99,8 +103,8 @@ export const ProtectWorkspace: React.FC = () => {
 
   const handleEncryptPdf = async () => {
     if (!currentFile) return;
-    if (!userPassword) {
-      setSecurityStatus({ type: 'error', message: 'Please enter a user password to protect this PDF.' });
+    if (userPassword.length < 8) {
+      setSecurityStatus({ type: 'error', message: 'Use a password with at least 8 characters.' });
       return;
     }
     if (userPassword !== confirmPassword) {
@@ -114,10 +118,7 @@ export const ProtectWorkspace: React.FC = () => {
 
       const encryptedBytes = await encryptPdfDocument(currentFile.data, userPassword, {
         ownerPassword: ownerPassword || userPassword,
-        algorithm: algo,
       });
-
-      await updateActiveDocument(encryptedBytes, 'Encrypt PDF Document');
 
       // Also trigger download of the encrypted file
       const safeName = currentFile.name.replace(/\.pdf$/i, '') + '-protected.pdf';
@@ -126,7 +127,7 @@ export const ProtectWorkspace: React.FC = () => {
 
       setSecurityStatus({
         type: 'success',
-        message: `Document successfully encrypted with ${algo}! Download started: ${safeName}`,
+        message: `Document successfully encrypted with AES-256! Download started: ${safeName}`,
       });
       setUserPassword('');
       setConfirmPassword('');
@@ -456,18 +457,8 @@ export const ProtectWorkspace: React.FC = () => {
               />
             </div>
 
-            <div>
-              <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
-                Encryption Cipher
-              </label>
-              <select
-                value={algo}
-                onChange={(e) => setAlgo(e.target.value as any)}
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-brand-500 font-medium"
-              >
-                <option value="AES-256">AES-256 (Highest Security, Modern Readers)</option>
-                <option value="RC4">RC4 128-bit (Legacy / Maximum Compatibility)</option>
-              </select>
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 dark:border-emerald-900/50 dark:bg-emerald-950/20 px-3 py-2 text-xs text-emerald-800 dark:text-emerald-300">
+              Encryption uses AES-256. Legacy RC4 encryption is intentionally not offered because it is obsolete.
             </div>
           </div>
 
