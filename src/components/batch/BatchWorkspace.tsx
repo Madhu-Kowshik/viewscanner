@@ -43,6 +43,10 @@ export const BatchWorkspace: React.FC = () => {
   const handleFilesAdded = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files) return;
+    if (isProcessing) {
+      e.target.value = '';
+      return;
+    }
 
     const newItems: BatchQueueItem[] = Array.from(files).map((f) => ({
       id: Math.random().toString(36).substring(2, 9),
@@ -54,13 +58,17 @@ export const BatchWorkspace: React.FC = () => {
     }));
 
     setQueue((prev) => [...prev, ...newItems]);
+    // Allow selecting the same file again later.
+    e.target.value = '';
   };
 
   const handleRemoveItem = (id: string) => {
+    if (isProcessing) return;
     setQueue((prev) => prev.filter((item) => item.id !== id));
   };
 
   const handleClearAll = () => {
+    if (isProcessing) return;
     setQueue([]);
   };
 
@@ -70,7 +78,8 @@ export const BatchWorkspace: React.FC = () => {
     setIsProcessing(true);
     setGlobalProgress(0);
 
-    const updatedQueue = [...queue];
+    // Work on cloned queue entries; never mutate objects already held in React state.
+    const updatedQueue = queue.map((item) => ({ ...item }));
 
     for (let i = 0; i < updatedQueue.length; i++) {
       const item = updatedQueue[i];
@@ -272,6 +281,7 @@ export const BatchWorkspace: React.FC = () => {
                 type="file"
                 multiple
                 accept="application/pdf"
+                disabled={isProcessing}
                 onChange={handleFilesAdded}
                 className="hidden"
               />
@@ -284,7 +294,8 @@ export const BatchWorkspace: React.FC = () => {
             {queue.length > 0 && (
               <button
                 onClick={handleClearAll}
-                className="text-xs text-slate-400 hover:text-red-500 px-2 py-1"
+                disabled={isProcessing}
+                className="text-xs text-slate-400 hover:text-red-500 px-2 py-1 disabled:opacity-40"
               >
                 Clear All
               </button>
@@ -345,7 +356,9 @@ export const BatchWorkspace: React.FC = () => {
 
                   <button
                     onClick={() => handleRemoveItem(item.id)}
-                    className="p-1 rounded text-slate-400 hover:text-red-500"
+                    disabled={isProcessing}
+                    aria-label={`Remove ${item.name} from batch`}
+                    className="p-1 rounded text-slate-400 hover:text-red-500 disabled:opacity-40"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
