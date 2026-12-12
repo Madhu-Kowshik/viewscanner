@@ -438,7 +438,8 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
 
       for (let p = 0; p < totalPages; p++) {
         if (requestId !== searchRequestRef.current) return;
-        const pageItems = await extractPageTextItems(currentFile.data, p + 1);
+        const sourcePageIndex = pages[p]?.originalIndex ?? p;
+        const pageItems = await extractPageTextItems(currentFile.data, sourcePageIndex + 1);
         if (requestId !== searchRequestRef.current) return;
         const match = pageItems.find((item) => item.text.toLowerCase().includes(lowerQ));
         if (match) matches.push({ pageIndex: p, text: match.text });
