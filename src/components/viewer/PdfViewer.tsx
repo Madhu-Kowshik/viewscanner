@@ -40,14 +40,17 @@ export const PdfViewer: React.FC = () => {
 
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const searchRequestRef = useRef(0);
 
   const totalPages = currentFile?.pageCount || pages.length || 1;
 
-  // Render active page onto canvas whenever currentPage, scale, viewRotation, retryCount or currentFile changes
+  // Render off-screen first so an older, slower request cannot paint over a newer page.
   useEffect(() => {
     let active = true;
     const runRender = async () => {
-      if (!currentFile || !canvasRef.current) return;
+      const visibleCanvas = canvasRef.current;
+      if (!currentFile || !visibleCanvas) return;
+      const renderCanvas = document.createElement('canvas');
       setRendering(true);
       setPageError(null);
 
@@ -55,29 +58,50 @@ export const PdfViewer: React.FC = () => {
         await renderPageToCanvas(
           currentFile.data,
           currentPage,
-          canvasRef.current,
+          renderCanvas,
           scale,
           viewRotation
         );
+
+        if (!active) return;
+        visibleCanvas.width = renderCanvas.width;
+        visibleCanvas.height = renderCanvas.height;
+        visibleCanvas.style.width = renderCanvas.style.width;
+        visibleCanvas.style.height = renderCanvas.style.height;
+        const visibleContext = visibleCanvas.getContext('2d');
+        if (!visibleContext) throw new Error('Viewer canvas context unavailable.');
+        visibleContext.drawImage(renderCanvas, 0, 0);
       } catch (err: unknown) {
         if (active) {
-          setPageError(
-            err instanceof Error ? err.message : 'Failed to render page.'
-          );
+          setPageError(err instanceof Error ? err.message : 'Failed to render page.');
         }
       } finally {
-        if (active) {
-          setRendering(false);
-        }
+        renderCanvas.width = 0;
+        renderCanvas.height = 0;
+        if (active) setRendering(false);
       }
     };
 
-    runRender();
-
+    void runRender();
     return () => {
       active = false;
     };
   }, [currentFile, currentPage, scale, viewRotation, retryCount]);
+
+  // Reset navigation/search when a different document is loaded, and clamp
+  // the current page when the active document's page count changes.
+  useEffect(() => {
+    searchRequestRef.current += 1;
+    setCurrentPage(1);
+    setMatchedPages([]);
+    setMatchIdx(0);
+    setSearchQuery('');
+    setIsSearching(false);
+  }, [currentFile?.id]);
+
+  useEffect(() => {
+    setCurrentPage((page) => Math.min(Math.max(1, page), totalPages));
+  }, [totalPages]);
 
   // Handle Fullscreen change events
   useEffect(() => {
@@ -139,33 +163,39 @@ export const PdfViewer: React.FC = () => {
 
   const handleRunSearch = async () => {
     if (!currentFile || !searchQuery.trim()) return;
+    const requestId = ++searchRequestRef.current;
+    const documentId = currentFile.id;
+    let pdfDoc: Awaited<ReturnType<typeof pdfjsLib.getDocument>['promise']> | undefined;
     setIsSearching(true);
+
     try {
-      const pdfDoc = await pdfjsLib.getDocument({ data: currentFile.data }).promise;
+      pdfDoc = await pdfjsLib.getDocument({ data: currentFile.data.slice(0) }).promise;
       const foundPages: number[] = [];
       const q = searchQuery.toLowerCase();
 
       for (let pNum = 1; pNum <= pdfDoc.numPages; pNum++) {
+        if (requestId !== searchRequestRef.current) return;
         const page = await pdfDoc.getPage(pNum);
         const textContent = await page.getTextContent();
         const pageText = textContent.items
           .map((item: any) => item.str || '')
           .join(' ')
           .toLowerCase();
-        if (pageText.includes(q)) {
-          foundPages.push(pNum);
-        }
+        if (pageText.includes(q)) foundPages.push(pNum);
+        page.cleanup();
       }
 
+      if (requestId !== searchRequestRef.current || currentFile?.id !== documentId) return;
       setMatchedPages(foundPages);
       if (foundPages.length > 0) {
         setMatchIdx(0);
         setCurrentPage(foundPages[0]);
       }
     } catch (e) {
-      console.error(e);
+      if (requestId === searchRequestRef.current) console.error(e);
     } finally {
-      setIsSearching(false);
+      await pdfDoc?.destroy();
+      if (requestId === searchRequestRef.current) setIsSearching(false);
     }
   };
 
