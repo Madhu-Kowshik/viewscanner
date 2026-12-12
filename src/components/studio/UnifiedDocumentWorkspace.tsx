@@ -46,6 +46,7 @@ import { Button } from '../ui/Button';
 import { cn, formatBytes, downloadBlob } from '../../lib/utils';
 import {
   renderPageToCanvas,
+  organizePdf,
   extractPageTextItems,
   replaceVectorTextInPdf,
   PdfTextItemInfo,
@@ -920,6 +921,12 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
       setStatusMessage('Preparing high-quality export bundle...');
 
       let activePdfData: ArrayBuffer | Uint8Array = currentFile.data;
+      // Capture the organizer state before applying edits, because updating the
+      // active document rebuilds page metadata in source order.
+      const pageConfigs = pages.map((page) => ({
+        originalIndex: page.originalIndex,
+        rotation: page.rotation,
+      }));
 
       // Automatically burn any pending scanned text edits first
       if (scannedEdits.length > 0) {
@@ -969,6 +976,12 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
         }
         await updateActiveDocument(activePdfData, 'Burn Text Edits for Export');
         setVectorEdits([]);
+      }
+
+      // Apply reorder/delete/rotation operations to PDF and text exports.
+      // Image ZIP export below renders the original pages using the same mapping.
+      if (exportFormat !== 'images-zip') {
+        activePdfData = await organizePdf(activePdfData, pageConfigs);
       }
 
       if (exportFormat === 'pdf') {
