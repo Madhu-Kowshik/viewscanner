@@ -480,17 +480,20 @@ export const PdfProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (password: string): Promise<boolean> => {
       if (!pendingEncryptedFile) return false;
       try {
-        const res = await unlockPasswordProtectedPdf(pendingEncryptedFile.buffer, password);
+        const pendingFile = pendingEncryptedFile;
+        const res = await unlockPasswordProtectedPdf(pendingFile.buffer, password);
         if (res.success && res.unlockedData) {
-          const unlockedBuf = res.unlockedData;
-          const originalName =
-            pendingEncryptedFile.file instanceof File
-              ? pendingEncryptedFile.file.name
-              : pendingEncryptedFile.file.name;
+          const originalName = pendingFile.file.name;
           setPasswordModalOpen(false);
           setPasswordError(null);
           setPendingEncryptedFile(null);
-          await loadFile({ data: unlockedBuf, name: originalName });
+          const loaded = await loadFile({ data: res.unlockedData, name: originalName });
+          if (!loaded) {
+            setPendingEncryptedFile(pendingFile);
+            setPasswordModalOpen(true);
+            setPasswordError('The password was accepted, but the unlocked document could not be loaded.');
+            return false;
+          }
           return true;
         } else {
           setPasswordError(res.error || 'Incorrect password.');
