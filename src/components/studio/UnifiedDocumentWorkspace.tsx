@@ -998,8 +998,8 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
         const JSZip = (await import('jszip')).default;
         const zip = new JSZip();
 
-        for (let idx = 0; idx < pages.length; idx++) {
-          const page = pages[idx];
+        for (let idx = 0; idx < pageConfigs.length; idx++) {
+          const page = pageConfigs[idx];
           const canvas = document.createElement('canvas');
           try {
             await renderPageToCanvas(
