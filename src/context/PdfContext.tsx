@@ -391,7 +391,9 @@ export const PdfProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             message: classification.summary,
           });
         } catch {
-          setDocumentType('vector');
+          if (requestId === loadRequestIdRef.current) {
+            setDocumentType('vector');
+          }
         }
 
         // Run health check in background
