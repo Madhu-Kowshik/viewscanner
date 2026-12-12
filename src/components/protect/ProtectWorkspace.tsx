@@ -122,7 +122,7 @@ export const ProtectWorkspace: React.FC = () => {
 
       // Also trigger download of the encrypted file
       const safeName = currentFile.name.replace(/\.pdf$/i, '') + '-protected.pdf';
-      const blob = new Blob([encryptedBytes as any], { type: 'application/pdf' });
+      const blob = new Blob([encryptedBytes.slice().buffer], { type: 'application/pdf' });
       await downloadBlob(blob, safeName);
 
       setSecurityStatus({
