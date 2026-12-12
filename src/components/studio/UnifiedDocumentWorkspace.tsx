@@ -752,7 +752,7 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
   const handleBurnAnnotations = async () => {
     if (!currentFile || annotations.length === 0) return;
     try {
-      setStatusMessage('Permanently embedding annotations & redactions into document...');
+      setStatusMessage('Applying annotations...');
       const updated = await applyAnnotationsToPdf(currentFile.data, annotations);
       await updateActiveDocument(updated, 'Apply Annotations');
       setAnnotations([]);
