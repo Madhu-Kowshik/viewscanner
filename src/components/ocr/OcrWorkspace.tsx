@@ -51,14 +51,19 @@ export const OcrWorkspace: React.FC = () => {
 
   // Quick instant extract of embedded text
   const handleExtractEmbedded = async () => {
+    const requestId = ++ocrRequestRef.current;
+    const documentId = currentFile?.id;
     try {
       setStatusMessage('Extracting embedded text streams...');
       const text = await extractAllTextAction();
+      if (requestId !== ocrRequestRef.current || currentFile?.id !== documentId) return;
       setExtractedText(text);
       setStatusMessage('');
     } catch (err: any) {
-      console.error(err);
-      setStatusMessage('Failed to extract embedded text');
+      if (requestId === ocrRequestRef.current) {
+        console.error(err);
+        setStatusMessage('Failed to extract embedded text');
+      }
     }
   };
 
@@ -129,9 +134,16 @@ export const OcrWorkspace: React.FC = () => {
 
   const handleCopyText = async () => {
     if (!extractedText) return;
-    await navigator.clipboard.writeText(extractedText);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error('Clipboard access is unavailable in this browser.');
+      }
+      await navigator.clipboard.writeText(extractedText);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setStatusMessage('Could not copy text. Select the extracted text and copy it manually.');
+    }
   };
 
   const handleDownloadTxt = () => {
