@@ -314,7 +314,7 @@ export const PdfEditor: React.FC = () => {
     { id: 'text', label: 'Add Text', icon: Type },
     { id: 'highlight', label: 'Highlight', icon: Highlighter },
     { id: 'whiteout', label: 'Whiteout', icon: Eraser },
-    { id: 'redaction', label: 'Redact', icon: ShieldAlert },
+    { id: 'redaction', label: 'Blackout (visual only)', icon: ShieldAlert },
     { id: 'shape-rect', label: 'Rectangle', icon: Square },
   ] as const;
 
