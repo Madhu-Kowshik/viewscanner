@@ -194,6 +194,7 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
 
   const totalPages = pages.length || currentFile?.pageCount || 1;
   const currentPageItem = pages[currentPageIndex] || null;
+  const currentSourcePageNumber = (currentPageItem?.originalIndex ?? currentPageIndex) + 1;
 
   // Reset document-specific workspace state when the source PDF changes.
   useEffect(() => {
@@ -394,7 +395,7 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
           setInlineEditingVectorId(selectedVectorItem.id);
           const existing = vectorEdits.find(
             (ed) =>
-              ed.pageNumber === currentPageIndex + 1 &&
+              ed.pageNumber === currentSourcePageNumber &&
               ed.pdfX === selectedVectorItem.pdfX &&
               ed.pdfY === selectedVectorItem.pdfY
           );
@@ -423,6 +424,7 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
     vectorEdits,
     scannedEdits,
     currentPageIndex,
+    currentPageItem?.originalIndex,
   ]);
 
   // Execute in-document text search
@@ -480,7 +482,7 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
   const handleSelectVectorText = (item: PdfTextItemInfo) => {
     setSelectedVectorItem(item);
     const existing = vectorEdits.find(
-      (e) => e.pageNumber === currentPageIndex + 1 && e.pdfX === item.pdfX && e.pdfY === item.pdfY
+      (e) => e.pageNumber === currentSourcePageNumber && e.pdfX === item.pdfX && e.pdfY === item.pdfY
     );
     setVectorNewText(existing ? existing.newText : item.text);
     setVectorFontSize(existing?.fontSize || item.fontSize || 14);
@@ -491,7 +493,7 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
   const handleApplyVectorEdit = () => {
     if (!selectedVectorItem) return;
     const edit: TextReplacementEdit = {
-      pageNumber: currentPageIndex + 1,
+      pageNumber: currentSourcePageNumber,
       originalText: selectedVectorItem.text,
       pdfX: selectedVectorItem.pdfX,
       pdfY: selectedVectorItem.pdfY,
@@ -508,7 +510,7 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
       ...prev.filter(
         (e) =>
           !(
-            e.pageNumber === currentPageIndex + 1 &&
+            e.pageNumber === currentSourcePageNumber &&
             e.pdfX === selectedVectorItem.pdfX &&
             e.pdfY === selectedVectorItem.pdfY
           )
@@ -521,7 +523,7 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
   const handleDeleteVectorItem = () => {
     if (!selectedVectorItem) return;
     const delEdit: TextReplacementEdit = {
-      pageNumber: currentPageIndex + 1,
+      pageNumber: currentSourcePageNumber,
       originalText: selectedVectorItem.text,
       pdfX: selectedVectorItem.pdfX,
       pdfY: selectedVectorItem.pdfY,
@@ -534,7 +536,7 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
       ...prev.filter(
         (e) =>
           !(
-            e.pageNumber === currentPageIndex + 1 &&
+            e.pageNumber === currentSourcePageNumber &&
             e.pdfX === selectedVectorItem.pdfX &&
             e.pdfY === selectedVectorItem.pdfY
           )
@@ -548,7 +550,7 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
     setInlineEditingVectorId(null);
     const isDeleted = !newText.trim();
     const edit: TextReplacementEdit = {
-      pageNumber: currentPageIndex + 1,
+      pageNumber: currentSourcePageNumber,
       originalText: item.text,
       pdfX: item.pdfX,
       pdfY: item.pdfY,
@@ -563,7 +565,7 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
       ...prev.filter(
         (e) =>
           !(
-            e.pageNumber === currentPageIndex + 1 &&
+            e.pageNumber === currentSourcePageNumber &&
             e.pdfX === item.pdfX &&
             e.pdfY === item.pdfY
           )
@@ -669,17 +671,17 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
 
   const handleSelectOcrWord = (word: OcrWordItem) => {
     setSelectedOcrWord(word);
-    const existing = scannedEdits.find((e) => e.pageNumber === currentPageIndex + 1 && e.id === word.id);
+    const existing = scannedEdits.find((e) => e.pageNumber === currentSourcePageNumber && e.id === word.id);
     setOcrReplacementText(existing ? existing.newText : word.text);
   };
 
   const commitInlineOcr = (w: OcrWordItem, newText: string) => {
     setInlineEditingOcrId(null);
     setScannedEdits((prev) => [
-      ...prev.filter((e) => !(e.pageNumber === currentPageIndex + 1 && e.id === w.id)),
+      ...prev.filter((e) => !(e.pageNumber === currentSourcePageNumber && e.id === w.id)),
       {
         id: w.id,
-        pageNumber: currentPageIndex + 1,
+        pageNumber: currentSourcePageNumber,
         originalText: w.text,
         newText: newText,
         bbox: w.bbox,
@@ -690,10 +692,10 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
   const handleDeleteOcrWord = () => {
     if (!selectedOcrWord) return;
     setScannedEdits((prev) => [
-      ...prev.filter((e) => !(e.pageNumber === currentPageIndex + 1 && e.id === selectedOcrWord.id)),
+      ...prev.filter((e) => !(e.pageNumber === currentSourcePageNumber && e.id === selectedOcrWord.id)),
       {
         id: selectedOcrWord.id,
-        pageNumber: currentPageIndex + 1,
+        pageNumber: currentSourcePageNumber,
         originalText: selectedOcrWord.text,
         newText: '',
         bbox: selectedOcrWord.bbox,
@@ -707,10 +709,10 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
     if (!selectedOcrWord) return;
     const isDeleted = !ocrReplacementText.trim();
     setScannedEdits((prev) => [
-      ...prev.filter((e) => !(e.pageNumber === currentPageIndex + 1 && e.id === selectedOcrWord.id)),
+      ...prev.filter((e) => !(e.pageNumber === currentSourcePageNumber && e.id === selectedOcrWord.id)),
       {
         id: selectedOcrWord.id,
-        pageNumber: currentPageIndex + 1,
+        pageNumber: currentSourcePageNumber,
         originalText: selectedOcrWord.text,
         newText: ocrReplacementText,
         bbox: selectedOcrWord.bbox,
@@ -761,7 +763,7 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
     if (annTool === 'text') {
       const item: AnnotationItem = {
         id: Math.random().toString(36).substring(2, 8),
-        pageNumber: currentPageIndex + 1,
+        pageNumber: currentSourcePageNumber,
         type: 'text',
         x,
         y,
@@ -793,7 +795,7 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
 
     const item: AnnotationItem = {
       id: Math.random().toString(36).substring(2, 8),
-      pageNumber: currentPageIndex + 1,
+      pageNumber: currentSourcePageNumber,
       type: annTool,
       x,
       y,
@@ -1347,7 +1349,7 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
               vectorItems.map((item) => {
                 const isSelected = selectedVectorItem?.id === item.id;
                 const hasPendingEdit = vectorEdits.find(
-                  (e) => e.pageNumber === currentPageIndex + 1 && e.pdfX === item.pdfX && e.pdfY === item.pdfY
+                  (e) => e.pageNumber === currentSourcePageNumber && e.pdfX === item.pdfX && e.pdfY === item.pdfY
                 );
 
                 if (inlineEditingVectorId === item.id) {
@@ -1393,7 +1395,7 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
                       handleSelectVectorText(item);
                       setInlineEditingVectorId(item.id);
                       const existing = vectorEdits.find(
-                        (ed) => ed.pageNumber === currentPageIndex + 1 && ed.pdfX === item.pdfX && ed.pdfY === item.pdfY
+                        (ed) => ed.pageNumber === currentSourcePageNumber && ed.pdfX === item.pdfX && ed.pdfY === item.pdfY
                       );
                       setInlineVectorValue(existing ? existing.newText : item.text);
                     }}
@@ -1497,7 +1499,7 @@ export const UnifiedDocumentWorkspace: React.FC<UnifiedDocumentWorkspaceProps> =
             {/* OVERLAY: ANNOTATIONS & REDACTIONS (MODE: annotate) */}
             {mode === 'annotate' &&
               annotations
-                .filter((a) => a.pageNumber === currentPageIndex + 1)
+                .filter((a) => a.pageNumber === currentSourcePageNumber)
                 .map((ann) => (
                   <div
                     key={ann.id}
