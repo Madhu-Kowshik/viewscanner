@@ -127,6 +127,7 @@ export const ScannedTextEditor: React.FC = () => {
     setSelectedBlockId(null);
     setPageDataUrl(null);
     setImageDims({ width: 0, height: 0 });
+    setIsAnalyzing(false);
     setAnalysisStatus('');
   }, [currentFile?.id]);
 
