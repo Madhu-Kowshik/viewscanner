@@ -286,6 +286,12 @@ export const ImageEditorWorkspace: React.FC = () => {
         });
       }
     };
+    img.onerror = () => {
+      if (requestId === renderRequestRef.current) {
+        console.error('Could not decode the selected image.');
+      }
+    };
+    img.src = imageSrc;
   }, [imageSrc, brightness, contrast, filterMode, rotation, flipH, flipV, previewOriginal, textEdits]);
 
   useEffect(() => {
