@@ -97,6 +97,8 @@ export const ImageEditorWorkspace: React.FC = () => {
   const markupCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const renderRequestRef = useRef(0);
+  const ocrRequestRef = useRef(0);
 
   // Load sample image on mount if nothing is loaded
   useEffect(() => {
@@ -169,59 +171,72 @@ export const ImageEditorWorkspace: React.FC = () => {
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      e.target.value = '';
+      return;
+    }
 
     setImageName(file.name);
     const reader = new FileReader();
-    reader.onload = (event) => {
-      if (event.target?.result) {
-        const url = event.target.result as string;
-        setImageSrc(url);
-        setHistory([url]);
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setImageSrc(reader.result);
+        setHistory([reader.result]);
         setHistoryIndex(0);
         setTextEdits([]);
         setDetectedTextBlocks([]);
+        setSelectedBlockId(null);
+        setBrightness(100);
+        setContrast(100);
+        setFilterMode('none');
+        setRotation(0);
+        setFlipH(false);
+        setFlipV(false);
       }
     };
+    reader.onerror = () => console.error('Could not read the selected image.');
     reader.readAsDataURL(file);
+    e.target.value = '';
   };
 
   // Render and apply adjustments onto main canvas
   const renderAdjustedCanvas = useCallback(() => {
     if (!imageSrc || !canvasRef.current) return;
+    const requestId = ++renderRequestRef.current;
     const canvas = canvasRef.current;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    if (!ctx) return;
-
     const img = new Image();
-    img.src = imageSrc;
     img.onload = () => {
-      canvas.width = img.naturalWidth;
-      canvas.height = img.naturalHeight;
+      if (requestId !== renderRequestRef.current || !canvasRef.current) return;
+      const sideways = Math.abs(rotation % 180) === 90;
+      canvas.width = sideways ? img.naturalHeight : img.naturalWidth;
+      canvas.height = sideways ? img.naturalWidth : img.naturalHeight;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return;
 
       ctx.save();
-      // Handle flips & rotation
+      // Rotate around the centre and allocate a swapped canvas for quarter turns.
       ctx.translate(canvas.width / 2, canvas.height / 2);
       ctx.rotate((rotation * Math.PI) / 180);
       ctx.scale(flipH ? -1 : 1, flipV ? -1 : 1);
-      ctx.drawImage(img, -canvas.width / 2, -canvas.height / 2);
+      ctx.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2);
       ctx.restore();
 
-      // Apply pixel shaders (Brightness, Contrast, Magic Clean, B&W, Grayscale)
+      // Brightness/contrast use 100 as the neutral slider position.
       const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
       const data = imgData.data;
-
-      const bFactor = brightness / 100;
-      const cFactor = Math.tan(((contrast / 100) * Math.PI) / 4);
+      const contrastValue = Math.max(0, Math.min(200, contrast)) - 100;
+      const contrastFactor =
+        (259 * (contrastValue + 255)) / (255 * (259 - contrastValue));
+      const brightnessOffset = Math.max(0, Math.min(200, brightness)) - 100;
 
       for (let i = 0; i < data.length; i += 4) {
         let r = data[i];
         let g = data[i + 1];
         let b = data[i + 2];
 
-        // Brightness & Contrast
-        r = (r - 128) * cFactor + 128 * bFactor;
-        g = (g - 128) * cFactor + 128 * bFactor;
-        b = (b - 128) * cFactor + 128 * bFactor;
+        r = contrastFactor * (r - 128) + 128 + brightnessOffset;
+        g = contrastFactor * (g - 128) + 128 + brightnessOffset;
+        b = contrastFactor * (b - 128) + 128 + brightnessOffset;
 
         if (filterMode === 'grayscale') {
           const gray = 0.299 * r + 0.587 * g + 0.114 * b;
@@ -275,23 +290,31 @@ export const ImageEditorWorkspace: React.FC = () => {
 
   useEffect(() => {
     renderAdjustedCanvas();
+    return () => {
+      renderRequestRef.current += 1;
+    };
   }, [renderAdjustedCanvas]);
+
+  useEffect(() => {
+    ocrRequestRef.current += 1;
+    setIsOcrRunning(false);
+  }, [imageSrc, rotation, flipH, flipV]);
 
   // Run Neural OCR to detect text blocks in the image (Phase 6)
   const handleDetectText = async () => {
     if (!canvasRef.current) return;
+    const requestId = ++ocrRequestRef.current;
     try {
       setIsOcrRunning(true);
       const dataUrl = canvasRef.current.toDataURL('image/png');
       const result = await runDetailedOcrOnImageDataUrl(dataUrl, 'eng');
+      if (requestId !== ocrRequestRef.current) return;
       setDetectedTextBlocks(result.lines);
-      if (result.lines.length > 0) {
-        setActiveTab('text-edit');
-      }
+      if (result.lines.length > 0) setActiveTab('text-edit');
     } catch (err) {
-      console.error('OCR failed on image:', err);
+      if (requestId === ocrRequestRef.current) console.error('OCR failed on image:', err);
     } finally {
-      setIsOcrRunning(false);
+      if (requestId === ocrRequestRef.current) setIsOcrRunning(false);
     }
   };
 
@@ -371,6 +394,15 @@ export const ImageEditorWorkspace: React.FC = () => {
     setIsCropping(false);
     setTextEdits([]);
     setDetectedTextBlocks([]);
+    setSelectedBlockId(null);
+    // The crop contains the already-rendered adjustments; reset controls so
+    // the same filters/transforms are not applied a second time.
+    setBrightness(100);
+    setContrast(100);
+    setFilterMode('none');
+    setRotation(0);
+    setFlipH(false);
+    setFlipV(false);
   };
 
   // Export handlers
