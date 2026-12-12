@@ -1205,6 +1205,15 @@ export async function applyAnnotationsToPdf(
   srcData: ArrayBuffer | Uint8Array,
   annotations: AnnotationItem[]
 ): Promise<Uint8Array> {
+  // A black rectangle is only a visual cover; it does not reliably remove
+  // text, image pixels, form values, or other recoverable PDF objects.
+  // Fail closed rather than presenting this operation as secure redaction.
+  if (annotations.some((annotation) => annotation.type === 'redaction')) {
+    throw new Error(
+      'Secure redaction is not currently supported. A black overlay can leave the original content recoverable; use a dedicated verified redaction workflow instead.'
+    );
+  }
+
   const doc = await PDFDocument.load(srcData, { ignoreEncryption: true });
   const font = await doc.embedFont(StandardFonts.Helvetica);
   const total = doc.getPageCount();
@@ -3680,17 +3689,18 @@ export async function applyPermanentRedactionsWithReport(
   const isVerified = leaksFound.length === 0;
 
   return {
-    success: true,
+    // This implementation applies visual covers and performs best-effort text
+    // stream edits, but cannot prove removal of raster pixels or every PDF object.
+    success: false,
     pdfBytes: exportedBytes,
     pagesProcessed: pagesProcessedSet.size,
     redactionsApplied,
     annotationsRemoved,
     formFieldsScrubbed,
     metadataScrubbed,
-    partiallySupported: !isVerified,
-    unsupportedReason: isVerified
-      ? undefined
-      : 'Certain text tokens are embedded in non-standard encoding or vector paths; visual coverage was applied.',
+    partiallySupported: true,
+    unsupportedReason:
+      'Not safe to certify as permanent: visual overlays and best-effort text-stream edits cannot guarantee removal of raster image pixels, hidden objects, or all text encodings.',
     verificationResult: {
       verified: isVerified,
       leaksFound,
@@ -3708,6 +3718,11 @@ export async function applyPermanentRedactionsToPdf(
   redactions: RedactionItem[]
 ): Promise<Uint8Array> {
   const report = await applyPermanentRedactionsWithReport(pdfBytes, redactions);
+  if (!report.success) {
+    throw new Error(
+      report.unsupportedReason || 'Redaction could not be verified as permanent.'
+    );
+  }
   return report.pdfBytes;
 }
 
