@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Scissors,
   Check,
@@ -14,7 +14,7 @@ import {
 import { usePdf } from '../../context/PdfContext';
 import { Button } from '../ui/Button';
 import { FileDropzone } from '../common/FileDropzone';
-import { renderPageThumbnail, createZipBundle } from '../../lib/pdf/pdf-engine';
+import { renderPageToCanvas, createZipBundle } from '../../lib/pdf/pdf-engine';
 import { downloadBlob } from '../../lib/utils';
 
 export const ExtractWorkspace: React.FC = () => {
@@ -32,6 +32,13 @@ export const ExtractWorkspace: React.FC = () => {
 
   // Extract Images state
   const [isExtractingImages, setIsExtractingImages] = useState(false);
+
+  useEffect(() => {
+    setSelectedIds(new Set());
+    setRangeInput('');
+    setExtractedText('');
+    setCopied(false);
+  }, [currentFile?.id, currentFile?.lastModified]);
 
   if (!currentFile || pages.length === 0) {
     return (
@@ -134,13 +141,30 @@ export const ExtractWorkspace: React.FC = () => {
     try {
       const imgFiles: { name: string; data: Uint8Array | Blob }[] = [];
       for (let i = 0; i < pages.length; i++) {
-        const url = await renderPageThumbnail(currentFile.data, i, 2.0);
-        const res = await fetch(url);
-        const blob = await res.blob();
-        imgFiles.push({
-          name: `page-${i + 1}.png`,
-          data: blob,
-        });
+        const page = pages[i];
+        const canvas = document.createElement('canvas');
+        try {
+          await renderPageToCanvas(
+            currentFile.data,
+            page.originalIndex + 1,
+            canvas,
+            2.0,
+            page.rotation
+          );
+          const blob = await new Promise<Blob>((resolve, reject) => {
+            canvas.toBlob((result) => {
+              if (result) resolve(result);
+              else reject(new Error(`Could not encode page ${i + 1} as PNG.`));
+            }, 'image/png');
+          });
+          imgFiles.push({
+            name: `page-${i + 1}.png`,
+            data: blob,
+          });
+        } finally {
+          canvas.width = 0;
+          canvas.height = 0;
+        }
       }
       const zipBlob = await createZipBundle(imgFiles);
       downloadBlob(zipBlob, `${currentFile.name.replace(/\.pdf$/i, '')}_images.zip`);
