@@ -42,7 +42,7 @@ export const PdfViewer: React.FC = () => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const searchRequestRef = useRef(0);
 
-  const totalPages = currentFile?.pageCount || pages.length || 1;
+  const totalPages = pages.length || currentFile?.pageCount || 1;
   const activePageItem = pages[currentPage - 1];
 
   // Render off-screen first so an older, slower request cannot paint over a newer page.
