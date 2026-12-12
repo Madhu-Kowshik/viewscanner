@@ -23,7 +23,7 @@ import { FileDropzone } from '../common/FileDropzone';
 import { Button } from '../ui/Button';
 import { downloadBlob } from '../../lib/utils';
 import {
-  renderPageAtScale,
+  renderPageToCanvas,
   runDetailedOcrOnImageDataUrl,
   reconstructScannedDocumentWithEdits,
   ScannedTextEditItem,
@@ -92,18 +92,29 @@ export const ScannedTextEditor: React.FC = () => {
         setAnalysisStatus('Rendering high-res page image at 2.0x DPI scale...');
         setSelectedBlockId(null);
 
-        // Load existing edits for this page if previously edited
+        // Load existing edits for this displayed page if previously edited.
         setTextBlocks(documentEditsByPage[activePageIndex] || []);
 
-        // Architectural Fix: Render at 2.0x scale (DPI equivalent), not targetWidth 1.5!
-        const res = await renderPageAtScale(currentFile.data, activePageIndex + 1, 2.0, {
-          format: 'image/png',
-        });
-        if (isCancelled) return;
+        const pageItem = pages[activePageIndex];
+        const sourcePageNumber = (pageItem?.originalIndex ?? activePageIndex) + 1;
+        const canvas = document.createElement('canvas');
+        try {
+          await renderPageToCanvas(
+            currentFile.data,
+            sourcePageNumber,
+            canvas,
+            2.0,
+            pageItem?.rotation ?? 0
+          );
+          if (isCancelled) return;
 
-        setPageDataUrl(res.dataUrl);
-        setImageDims({ width: res.width, height: res.height });
-        setAnalysisStatus('');
+          setPageDataUrl(canvas.toDataURL('image/png'));
+          setImageDims({ width: canvas.width, height: canvas.height });
+          setAnalysisStatus('');
+        } finally {
+          canvas.width = 0;
+          canvas.height = 0;
+        }
       } catch (err: any) {
         console.error('Error rendering page:', err);
       } finally {
@@ -116,7 +127,7 @@ export const ScannedTextEditor: React.FC = () => {
     return () => {
       isCancelled = true;
     };
-  }, [currentFile, activePageIndex]);
+  }, [currentFile, activePageIndex, pages[activePageIndex]?.originalIndex, pages[activePageIndex]?.rotation]);
 
   // Clear page-specific OCR edits when a different source document is loaded.
   useEffect(() => {
