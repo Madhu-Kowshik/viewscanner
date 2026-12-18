@@ -54,7 +54,7 @@ export const Navbar: React.FC = () => {
 
   const navLinks = [
     { label: 'Workspace', path: '/organize', icon: FileText },
-    { label: 'All Tools', path: '/tools', icon: LayoutGrid },
+    { label: 'Toolbox', path: '/tools', icon: LayoutGrid },
     { label: 'Recent', path: '/recent', icon: Clock },
     { label: 'Settings', path: '/settings', icon: SettingsIcon },
     { label: 'Shortcuts', path: '/shortcuts', icon: Keyboard },
