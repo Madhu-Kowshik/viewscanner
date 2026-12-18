@@ -111,3 +111,48 @@
 .hybrid-tool-backdrop { animation:hybrid-overlay .18s ease-out both; }
 @keyframes hybrid-overlay { from{opacity:0} to{opacity:1} }
 @media(prefers-reduced-motion:reduce) { .hybrid-tool-backdrop { animation:none; } }
+
+
+/* Final palette normalization: remove the cool blue cast from Tailwind slate surfaces. */
+:root {
+  --paper: #f5f1eb;
+  --paper-raised: #fffdf9;
+  --ink: #26221e;
+  --ink-muted: #81776d;
+  --line-warm: #e6ddd3;
+  --copper: #bd7048;
+  --copper-light: #d58a5f;
+}
+.dark {
+  --paper: #11100e;
+  --paper-raised: #1b1916;
+  --ink: #f2ece4;
+  --ink-muted: #a79b8e;
+  --line-warm: rgba(231,211,190,.13);
+  --copper: #bd7048;
+  --copper-light: #d58a5f;
+}
+
+/* Warm light-mode foundations. */
+.bg-slate-50 { background-color: var(--paper) !important; }
+.bg-white { background-color: var(--paper-raised); }
+.text-slate-900 { color: var(--ink); }
+.border-slate-200 { border-color: var(--line-warm); }
+
+/* Warm charcoal replacements for common dark-mode utility surfaces. */
+.dark [class~="dark:bg-slate-950"] { background-color: #11100e !important; }
+.dark [class~="dark:bg-slate-900"] { background-color: #1b1916 !important; }
+.dark [class~="dark:bg-slate-800"] { background-color: #28231e !important; }
+.dark [class~="dark:bg-slate-700"] { background-color: #393129 !important; }
+.dark [class~="dark:border-slate-800"],
+.dark [class~="dark:border-slate-700"] { border-color: rgba(231,211,190,.13) !important; }
+.dark [class~="dark:text-slate-100"],
+.dark [class~="dark:text-white"] { color: #f2ece4; }
+.dark [class~="dark:text-slate-300"] { color: #c9beb2; }
+.dark [class~="dark:text-slate-400"] { color: #a79b8e; }
+.dark [class~="dark:hover:bg-slate-800"]:hover { background-color: #302820 !important; }
+
+/* Keep copper as the only product accent, including keyboard focus and active navigation. */
+:where(button,a,input,select,textarea):focus-visible { outline-color: var(--copper-light); }
+.dark .hybrid-studio-shell { background: #11100e !important; }
+.dark .premium-workspace { background: #11100e !important; }
