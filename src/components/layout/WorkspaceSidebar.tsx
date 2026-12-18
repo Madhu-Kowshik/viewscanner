@@ -45,9 +45,7 @@ export const WorkspaceSidebar: React.FC = () => {
     {
       title: 'Organize & View',
       tools: [
-        { id: 'organize', label: 'Organize Pages', path: '/organize', icon: LayoutGrid },
         { id: 'viewer', label: 'PDF Viewer', path: '/viewer', icon: Eye },
-        { id: 'merge', label: 'Merge PDF', path: '/merge', icon: FilePlus2 },
         { id: 'split', label: 'Split PDF', path: '/split', icon: Split },
         { id: 'extract', label: 'Extract Pages', path: '/extract', icon: Scissors },
       ],
@@ -55,24 +53,20 @@ export const WorkspaceSidebar: React.FC = () => {
     {
       title: 'Edit & Forms',
       tools: [
-        { id: 'editor', label: 'Edit & Annotate', path: '/editor', icon: Edit3 },
         { id: 'scanned-editor', label: 'Scanned Text Editor', path: '/scanned-editor', icon: Type },
         { id: 'image-editor', label: 'Image Studio & Text', path: '/image-editor', icon: Sparkles },
         { id: 'forms', label: 'Fill & Build Forms', path: '/forms', icon: FormInput },
-        { id: 'sign', label: 'Sign Document', path: '/sign', icon: PenTool },
       ],
     },
     {
       title: 'Scan & OCR',
       tools: [
-        { id: 'scanner', label: 'Document Scanner', path: '/scanner', icon: Camera },
         { id: 'ocr', label: 'OCR & Extract Text', path: '/ocr', icon: ScanText },
       ],
     },
     {
       title: 'Convert & Optimize',
       tools: [
-        { id: 'compress', label: 'Compress PDF', path: '/compress', icon: Minimize2 },
         { id: 'watermark', label: 'Watermark & Numbers', path: '/watermark', icon: Stamp },
         { id: 'convert', label: 'Format Converters', path: '/convert', icon: ArrowLeftRight },
       ],
