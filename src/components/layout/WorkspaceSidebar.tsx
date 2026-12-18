@@ -85,7 +85,7 @@ export const WorkspaceSidebar: React.FC = () => {
   ];
 
   return (
-    <aside className="cm-workspace-sidebar hybrid-studio-sidebar w-64 shrink-0 border-r border-slate-200/80 bg-white dark:border-violet-400/10 dark:bg-[#0c0e1e] p-3 hidden md:flex flex-col justify-between overflow-y-auto">
+    <aside className="cm-workspace-sidebar hybrid-studio-sidebar w-64 shrink-0 border-r border-slate-200/80 bg-white dark:border-brand-400/10 dark:bg-[#171410] p-3 hidden md:flex flex-col justify-between overflow-y-auto">
       <div className="space-y-4">
         {/* Document Status Pill if active */}
         {currentFile && (
