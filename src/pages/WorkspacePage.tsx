@@ -111,7 +111,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({ initialTool = 'org
   }
 
   return (
-    <div className="premium-inner premium-workspace hybrid-studio-shell flex h-[calc(100vh-4rem)] flex-col overflow-hidden bg-slate-50 dark:bg-[#080a17]">
+    <div className="premium-inner premium-workspace hybrid-studio-shell flex h-[calc(100vh-4rem)] flex-col overflow-hidden bg-slate-50 dark:bg-[#11100e]">
       <WorkspaceCommandBar collapsed={sidebarCollapsed} onToggle={() => setSidebarCollapsed(v => !v)} />
       <div className="flex min-h-0 flex-1 overflow-hidden">
       {/* Desktop Sidebar */}
