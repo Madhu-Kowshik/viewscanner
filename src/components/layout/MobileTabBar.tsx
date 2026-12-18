@@ -12,7 +12,7 @@ export const MobileTabBar: React.FC = () => {
   ];
 
   return (
-    <div aria-label="Primary mobile navigation" className="md:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-slate-200/80 bg-[#fffdf9]/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl dark:border-brand-400/15 dark:bg-[#171410]/95">
+    <nav aria-label="Primary mobile navigation" className="md:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-slate-200/80 bg-[#fffdf9]/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl dark:border-brand-400/15 dark:bg-[#171410]/95">
       <div className="mx-auto flex h-16 max-w-xl items-stretch justify-around px-2">
         {tabs.map((tab) => {
           const Icon = tab.icon;
@@ -34,6 +34,6 @@ export const MobileTabBar: React.FC = () => {
           );
         })}
       </div>
-    </div>
+    </nav>
   );
 };
