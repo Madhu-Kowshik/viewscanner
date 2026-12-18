@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { WorkspaceSidebar } from '../components/layout/WorkspaceSidebar';
 import { WorkspaceCommandBar } from '../components/layout/WorkspaceCommandBar';
@@ -41,7 +41,13 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({ initialTool = 'org
   const navigate = useNavigate();
   const { currentFile, healthReport, savedSession, resumeSavedSession, dismissSavedSession, documentType } = usePdf();
   const [dismissedTipFileId, setDismissedTipFileId] = useState<string | null>(null);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try { return localStorage.getItem('viewscanner-sidebar-collapsed') === 'true'; } catch { return false; }
+  });
+
+  useEffect(() => {
+    try { localStorage.setItem('viewscanner-sidebar-collapsed', String(sidebarCollapsed)); } catch { /* Keep the current session usable when storage is unavailable. */ }
+  }, [sidebarCollapsed]);
 
   // Determine active tool from current path
   const path = location.pathname;
