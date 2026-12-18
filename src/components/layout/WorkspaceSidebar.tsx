@@ -32,6 +32,17 @@ export const WorkspaceSidebar: React.FC = () => {
 
   const toolSections = [
     {
+      title: 'Quick Access',
+      tools: [
+        { id: 'quick-organize', label: 'Organize Pages', path: '/organize', icon: LayoutGrid },
+        { id: 'quick-edit', label: 'Edit & Annotate', path: '/editor', icon: Edit3 },
+        { id: 'quick-merge', label: 'Merge PDFs', path: '/merge', icon: FilePlus2 },
+        { id: 'quick-compress', label: 'Compress PDF', path: '/compress', icon: Minimize2 },
+        { id: 'quick-sign', label: 'Sign Document', path: '/sign', icon: PenTool },
+        { id: 'quick-scan', label: 'Scan & OCR', path: '/scanner', icon: Camera },
+      ],
+    },
+    {
       title: 'Organize & View',
       tools: [
         { id: 'organize', label: 'Organize Pages', path: '/organize', icon: LayoutGrid },

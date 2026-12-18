@@ -8,7 +8,7 @@ export const MobileTabBar: React.FC = () => {
     { label: 'Edit', path: '/editor', icon: Edit3 },
     { label: 'Sign', path: '/sign', icon: PenTool },
     { label: 'Scan', path: '/scanner', icon: Camera },
-    { label: 'All Tools', path: '/tools', icon: Grid },
+    { label: 'Toolbox', path: '/tools', icon: Grid },
   ];
 
   return (
