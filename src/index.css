@@ -156,3 +156,14 @@
 :where(button,a,input,select,textarea):focus-visible { outline-color: var(--copper-light); }
 .dark .hybrid-studio-shell { background: #11100e !important; }
 .dark .premium-workspace { background: #11100e !important; }
+
+
+/* Product-wide interaction polish and consistent warm surfaces. */
+:root { --focus-ring: #a95732; }
+.dark { --focus-ring: #e29a70; }
+:where(button,a,[role="button"],input,select,textarea) { -webkit-tap-highlight-color: transparent; }
+:where(button,a,[role="button"]):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
+.dark .premium-tools :is(.bg-slate-900,.bg-slate-800) { background-color: #1b1916; }
+.dark .premium-tools :is(.border-slate-800,.border-slate-700) { border-color: rgba(231,211,190,.13); }
+.premium-tool-card, .cm-workspace-sidebar a, .hybrid-commandbar button { transition-timing-function: cubic-bezier(.2,.7,.2,1); }
+@media (hover: hover) { .premium-tool-card:hover { transform: translateY(-2px); } }
